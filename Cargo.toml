@@ -1,0 +1,29 @@
+[package]
+name = "plotline-api"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+axum = "0.8.9"
+bs58 = "0.5.1"
+chrono = { version = "0.4.45", default-features = false, features = ["std", "clock", "serde"] }
+dotenvy = "0.15.7"
+futures = "0.3.34"
+getrandom = "0.4.3"
+jsonwebtoken = "9"
+moka = { version = "0.12.16", features = ["future"] }
+nanoid = "0.5.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "query"] }
+secrecy = "0.10.3"
+serde = { version = "1.0.229", features = ["derive", "rc"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "chrono", "json", "migrate"] }
+subtle = "2.6.1"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["full"] }
+tower-http = { version = "0.7.1", features = ["trace", "request-id", "propagate-header", "cors"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["json", "env-filter"] }
+ts-rs = { version = "12.0.1", features = ["chrono-impl"] }
