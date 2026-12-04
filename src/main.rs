@@ -1,21 +1,12 @@
+mod api;
 mod auth;
-mod builder;
 mod charts;
-mod coingecko;
 mod config;
 mod db;
 mod error;
-mod llm;
-mod plans;
-mod preview;
-mod resolve;
-mod routes;
-mod solana;
 #[cfg(test)]
 mod testutil;
 mod types;
-mod validate;
-mod wallet;
 
 use anyhow::Context;
 use std::{
@@ -31,7 +22,10 @@ use tower_http::{
 };
 use tracing::{Span, info, info_span};
 
-use crate::{coingecko::CoinGecko, config::Config, routes::AppState};
+use crate::{
+    api::{coingecko::CoinGecko, routes},
+    config::Config,
+};
 
 /// Time-prefixed hex id: sortable and unique per process.
 #[derive(Clone, Default)]
@@ -75,6 +69,7 @@ async fn main() -> anyhow::Result<()> {
     if let Some(id) = &config.auth_dev_user_id {
         tracing::warn!(user = %id, "AUTH_DEV_USER_ID is set: `Authorization: Bearer dev` bypasses session auth");
     }
+
     let pool = config
         .database_url
         .as_deref()
@@ -83,7 +78,7 @@ async fn main() -> anyhow::Result<()> {
     if pool.is_none() {
         tracing::warn!("DATABASE_URL is not set: routes that need the database return 503");
     }
-    let app = routes::router(AppState::new(config, cg, pool)?)?
+    let app = routes::router(routes::AppState::new(config, cg, pool)?)?
         .layer(middleware::from_fn(error::error_envelope))
         .layer(
             TraceLayer::new_for_http()
