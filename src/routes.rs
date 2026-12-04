@@ -1,0 +1,585 @@
+//! HTTP routes, the internal-key gate and shared state.
+
+use std::{net::SocketAddr, sync::Arc, time::Duration};
+
+use axum::{
+    Router,
+    extract::{ConnectInfo, Request, State},
+    http::{
+        HeaderValue, Method,
+        header::{AUTHORIZATION, CONTENT_TYPE},
+    },
+    middleware::{self, Next},
+    response::Response,
+    routing::{get, post},
+};
+use moka::future::Cache;
+use sqlx::PgPool;
+use subtle::ConstantTimeEq;
+use tower_http::cors::CorsLayer;
+
+use crate::{
+    auth::{self, Jwks},
+    charts,
+    coingecko::CoinGecko,
+    config::Config,
+    error::AppError,
+    llm::Llm,
+    plans,
+    preview::{self, Limiter},
+    solana::Rpc,
+    types::ChartData,
+};
+
+/// Shared handler state.
+#[derive(Clone)]
+pub struct AppState {
+    pub config: Arc<Config>,
+    pub cg: CoinGecko,
+    pub db: Option<PgPool>,
+    pub auth: Jwks,
+    pub llm: Option<Llm>,
+    pub rpc: Option<Rpc>,
+    pub limiter: Limiter,
+    pub data: Cache<String, Arc<ChartData>>,
+}
+
+impl AppState {
+    pub fn new(config: Config, cg: CoinGecko, db: Option<PgPool>) -> anyhow::Result<Self> {
+        Ok(Self {
+            auth: Jwks::new(config.supabase_url.as_deref())?,
+            llm: config.llm.as_ref().map(Llm::new).transpose()?,
+            rpc: config
+                .checkout
+                .as_ref()
+                .map(|c| Rpc::new(c.rpc_url.clone()))
+                .transpose()?,
+            limiter: Limiter::new(),
+            db,
+            config: Arc::new(config),
+            cg,
+            data: Cache::builder()
+                .max_capacity(1_000)
+                .time_to_live(Duration::from_secs(60))
+                .build(),
+        })
+    }
+
+    /// The database, or 503 when `DATABASE_URL` is not configured.
+    pub fn pool(&self) -> Result<&PgPool, AppError> {
+        self.db
+            .as_ref()
+            .ok_or_else(|| AppError::UpstreamUnavailable("database is not configured".into()))
+    }
+}
+
+/// `/healthz`, internal routes (no CORS) and session routes (CORS for `PUBLIC_WEB_URL` only).
+pub fn router(state: AppState) -> anyhow::Result<Router> {
+    let cors = CorsLayer::new()
+        .allow_origin(HeaderValue::from_str(&state.config.public_web_url)?)
+        .allow_methods([Method::GET, Method::POST])
+        .allow_headers([AUTHORIZATION, CONTENT_TYPE])
+        .max_age(Duration::from_secs(3_600));
+    let internal = Router::new()
+        .route("/internal/charts/{id}", get(charts::internal_chart))
+        .route(
+            "/internal/charts/{id}/data",
+            get(charts::internal_chart_data),
+        )
+        .route_layer(middleware::from_fn_with_state(state.clone(), internal_gate));
+    // CORS sits outside the gate so preflights (which carry no token) are answered first.
+    let session = Router::new()
+        .route("/v1/charts/preview", post(preview::preview))
+        .route("/v1/charts", post(charts::create).get(charts::list))
+        .route("/v1/tokens/search", get(preview::token_search))
+        .route("/v1/me", get(charts::me))
+        .route("/v1/plans/checkout", post(plans::checkout))
+        .route("/v1/plans/checkout/{payment_id}", get(plans::status))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::session_gate,
+        ))
+        .layer(cors);
+    Ok(Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .merge(internal)
+        .merge(session)
+        .with_state(state))
+}
+
+/// Internal gate: `X-Internal-Key` must match either configured key (constant-time).
+async fn internal_gate(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    req: Request,
+    next: Next,
+) -> Result<Response, AppError> {
+    let route = req.uri().path().to_owned();
+    let presented = req.headers().get("x-internal-key").map(|v| v.as_bytes());
+    let Some(presented) = presented else {
+        tracing::warn!(%addr, route, "internal route without key");
+        return Err(if req.headers().contains_key(AUTHORIZATION) {
+            AppError::Forbidden
+        } else {
+            AppError::Unauthorized
+        });
+    };
+    let cfg = &state.config;
+    let next_ok = cfg
+        .internal_api_key_next
+        .as_deref()
+        .map_or(0, |k| presented.ct_eq(k.as_bytes()).unwrap_u8());
+    if (presented.ct_eq(cfg.internal_api_key.as_bytes()).unwrap_u8() | next_ok) != 1 {
+        tracing::warn!(%addr, route, "internal route with bad key");
+        return Err(AppError::Unauthorized);
+    }
+    tracing::Span::current().record("caller", "internal:web");
+    Ok(next.run(req).await)
+}
+
+#[cfg(test)]
+mod tests {
+    use reqwest::{Client, Method};
+    use serde_json::{Value, json};
+
+    use crate::testutil::{BONK, DEV_USER, WALLET, reset_db, spawn_app, state_with, test_state};
+
+    const DEV: &str = "Bearer dev";
+    const KEY: (&str, &str) = ("x-internal-key", "internal-secret");
+
+    async fn app() -> (String, Client) {
+        (spawn_app(test_state(true).await).await, Client::new())
+    }
+
+    async fn json_of(res: reqwest::Response) -> (u16, Value) {
+        (
+            res.status().as_u16(),
+            res.json().await.unwrap_or(Value::Null),
+        )
+    }
+
+    #[tokio::test]
+    async fn gates_return_401_and_403() {
+        let (base, http) = app().await;
+        let status = |m: Method, path: &str, hdr: Option<(&str, &str)>| {
+            let mut r = http.request(m, format!("{base}{path}"));
+            if let Some((k, v)) = hdr {
+                r = r.header(k, v);
+            }
+            async move { r.send().await.expect("send").status() }
+        };
+        assert_eq!(status(Method::GET, "/healthz", None).await, 200);
+        // session routes
+        assert_eq!(status(Method::GET, "/v1/me", None).await, 401);
+        assert_eq!(status(Method::GET, "/v1/me", Some(KEY)).await, 403);
+        // no JWKS configured: a real-looking token is a 503, not a pass
+        let abc = Some(("authorization", "Bearer abc"));
+        assert_eq!(status(Method::GET, "/v1/me", abc).await, 503);
+        // internal routes
+        assert_eq!(
+            status(Method::GET, "/internal/charts/demo", None).await,
+            401
+        );
+        let bad = Some(("x-internal-key", "nope"));
+        assert_eq!(status(Method::GET, "/internal/charts/demo", bad).await, 401);
+        let bearer = Some(("authorization", DEV));
+        assert_eq!(
+            status(Method::GET, "/internal/charts/demo", bearer).await,
+            403
+        );
+        for key in ["internal-secret", "internal-next"] {
+            let hdr = Some(("x-internal-key", key));
+            assert_eq!(status(Method::GET, "/internal/charts/demo", hdr).await, 200);
+        }
+    }
+
+    #[tokio::test]
+    async fn cors_applies_to_session_routes_only() {
+        let (base, http) = app().await;
+        let preflight = |path: &str, origin: &str| {
+            http.request(Method::OPTIONS, format!("{base}{path}"))
+                .header("origin", origin)
+                .header("access-control-request-method", "POST")
+                .header(
+                    "access-control-request-headers",
+                    "authorization,content-type",
+                )
+                .send()
+        };
+        let ok = preflight("/v1/charts", "https://plotline.test")
+            .await
+            .expect("preflight");
+        assert!(ok.status().is_success());
+        assert_eq!(
+            ok.headers()["access-control-allow-origin"],
+            "https://plotline.test"
+        );
+        let allowed = ok.headers()["access-control-allow-headers"]
+            .to_str()
+            .expect("str");
+        assert!(allowed.contains("authorization") && allowed.contains("content-type"));
+        // Every response from a session route carries the header, errors included, or the
+        // browser hides the JSON error from the UI.
+        let origin = "https://plotline.test";
+        let cors = |res: &reqwest::Response| {
+            res.headers()
+                .get("access-control-allow-origin")
+                .map(|v| v.to_str().expect("str").to_owned())
+        };
+        let denied = http
+            .get(format!("{base}/v1/me"))
+            .header("origin", origin)
+            .send()
+            .await
+            .expect("me");
+        assert_eq!(denied.status(), 401);
+        assert_eq!(cors(&denied).as_deref(), Some(origin));
+        assert_eq!(denied.headers()["content-type"], "application/json");
+        let forbidden = http
+            .get(format!("{base}/v1/me"))
+            .header("origin", origin)
+            .header(KEY.0, KEY.1)
+            .send()
+            .await
+            .expect("me");
+        assert_eq!(
+            (forbidden.status().as_u16(), cors(&forbidden).as_deref()),
+            (403, Some(origin))
+        );
+        let unavailable = http
+            .get(format!("{base}/v1/me"))
+            .header("origin", origin)
+            .header("authorization", DEV)
+            .send()
+            .await
+            .expect("me");
+        assert_eq!(
+            (unavailable.status().as_u16(), cors(&unavailable).as_deref()),
+            (503, Some(origin))
+        );
+        let preview = |body: &'static str| {
+            http.post(format!("{base}/v1/charts/preview"))
+                .header("origin", origin)
+                .header("authorization", DEV)
+                .header("content-type", "application/json")
+                .body(body)
+                .send()
+        };
+        let bad_spec = preview("{}").await.expect("400");
+        assert_eq!(
+            (bad_spec.status().as_u16(), cors(&bad_spec).as_deref()),
+            (400, Some(origin))
+        );
+        let unknown = preview(r#"{"prompt":"$BONKK llm-down"}"#)
+            .await
+            .expect("422");
+        assert_eq!(
+            (unknown.status().as_u16(), cors(&unknown).as_deref()),
+            (422, Some(origin))
+        );
+        let junk = preview("not json").await.expect("junk");
+        assert!(junk.status().is_client_error());
+        assert_eq!(cors(&junk).as_deref(), Some(origin));
+        let missing = http
+            .get(format!("{base}/v1/nope"))
+            .header("origin", origin)
+            .send()
+            .await
+            .expect("404");
+        assert_eq!(cors(&missing).as_deref(), Some(origin));
+        // The header is fixed to our origin, so a browser on another origin is refused.
+        let other = preflight("/v1/charts", "https://evil.test")
+            .await
+            .expect("preflight");
+        assert_eq!(
+            other.headers()["access-control-allow-origin"],
+            "https://plotline.test"
+        );
+        let internal = http
+            .get(format!("{base}/internal/charts/demo"))
+            .header("origin", "https://plotline.test")
+            .header(KEY.0, KEY.1)
+            .send()
+            .await
+            .expect("internal");
+        assert!(
+            internal
+                .headers()
+                .get("access-control-allow-origin")
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn db_routes_are_503_without_a_database_but_demos_work() {
+        let (base, http) = app().await;
+        let get = |path: &str, auth: (&str, &str)| {
+            http.get(format!("{base}{path}"))
+                .header(auth.0, auth.1)
+                .send()
+        };
+        for path in ["/v1/me", "/v1/charts"] {
+            let (s, body) = json_of(get(path, ("authorization", DEV)).await.expect("get")).await;
+            assert_eq!(s, 503, "{path}");
+            assert_eq!(body["error"]["code"], "upstream_unavailable");
+        }
+        let (s, _) = json_of(get("/internal/charts/abc", KEY).await.expect("get")).await;
+        assert_eq!(s, 503);
+        let (s, data) = json_of(get("/internal/charts/demo/data", KEY).await.expect("get")).await;
+        assert_eq!(s, 200);
+        assert_eq!(data["series"].as_array().map(Vec::len), Some(2));
+        // coin candles carry no volume, the volume lives in stats
+        assert!(
+            data["series"][1]["candles"]
+                .as_array()
+                .expect("candles")
+                .iter()
+                .all(|c| c[5] == 0.0)
+        );
+        assert!(
+            data["stats"]["volume_24h"]
+                .as_f64()
+                .is_some_and(|v| v > 0.0)
+        );
+
+        let (s, spec) = json_of(get("/internal/charts/demo-wallet", KEY).await.expect("get")).await;
+        assert_eq!(s, 200);
+        assert_eq!(
+            spec["spec"]["wallet"]["token"],
+            spec["spec"]["series"][0]["address"]
+        );
+        let (s, data) = json_of(
+            get("/internal/charts/demo-wallet/data", KEY)
+                .await
+                .expect("get"),
+        )
+        .await;
+        assert_eq!(s, 200);
+        assert_eq!(data["wallet"]["trades"].as_array().map(Vec::len), Some(2));
+    }
+
+    #[tokio::test]
+    async fn preview_prompt_spec_and_errors() {
+        let (base, http) = app().await;
+        let post = |body: Value| {
+            http.post(format!("{base}/v1/charts/preview"))
+                .header("authorization", DEV)
+                .json(&body)
+                .send()
+        };
+
+        let prompt = json!({"prompt": "$BONK vs $ETH llm-down since Oct 3, dark"});
+        let (s, body) = json_of(post(prompt).await.expect("post")).await;
+        assert_eq!(s, 200, "{body}");
+        assert_eq!(body["spec"]["series"][0]["address"], BONK);
+        assert_eq!(body["spec"]["series"][1]["id"], "ethereum");
+        assert_eq!(body["spec"]["theme"]["mode"], "dark");
+        assert_eq!(body["data"]["series"].as_array().map(Vec::len), Some(2));
+        assert_eq!(body["warnings"].as_array().map(Vec::len), Some(2));
+
+        // an edited spec round-trips, wallet overlay included
+        let mut spec = body["spec"].clone();
+        spec["series"] = json!([body["spec"]["series"][0]]);
+        spec["wallet"] = json!({"address": WALLET, "token": BONK});
+        let (s, edited) = json_of(post(json!({"spec": spec})).await.expect("post")).await;
+        assert_eq!(s, 200, "{edited}");
+        let wallet = &edited["data"]["wallet"];
+        assert_eq!(wallet["trades"].as_array().map(Vec::len), Some(2));
+        assert_eq!(wallet["avg_buy_usd"], 0.11);
+        assert_eq!(wallet["realized_pnl_usd"], 12.5);
+
+        let (s, e) = json_of(
+            post(json!({"prompt": "x", "spec": spec}))
+                .await
+                .expect("post"),
+        )
+        .await;
+        assert_eq!(
+            (s, e["error"]["code"].as_str()),
+            (400, Some("invalid_spec"))
+        );
+        let (s, e) = json_of(
+            post(json!({"prompt": "$BONKK llm-down"}))
+                .await
+                .expect("post"),
+        )
+        .await;
+        assert_eq!(
+            (s, e["error"]["code"].as_str()),
+            (422, Some("token_not_found"))
+        );
+        assert_eq!(e["error"]["candidates"][0]["coingecko_id"], "bonk");
+        assert_eq!(e["error"]["query"], "BONKK");
+
+        // several unknown tokens: the first one in prompt order is reported
+        let (s, e) = json_of(
+            post(json!({"prompt": "$ZZZNOPE $BONKK llm-down"}))
+                .await
+                .expect("post"),
+        )
+        .await;
+        assert_eq!((s, e["error"]["query"].as_str()), (422, Some("ZZZNOPE")));
+        assert!(e["error"].get("candidates").is_none());
+
+        let res = http
+            .get(format!("{base}/v1/tokens/search?q=bonk"))
+            .header("authorization", DEV)
+            .send()
+            .await
+            .expect("get");
+        let (s, found) = json_of(res).await;
+        assert_eq!(s, 200);
+        assert_eq!(found["results"][0]["address"], BONK);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn end_to_end_against_postgres() {
+        let pool = reset_db().await;
+        let base = spawn_app(state_with(true, Some(pool.clone())).await).await;
+        let http = Client::new();
+        let session = |m: Method, path: &str| {
+            http.request(m, format!("{base}{path}"))
+                .header("authorization", DEV)
+        };
+        let internal = |path: &str| http.get(format!("{base}{path}")).header(KEY.0, KEY.1);
+
+        // A dev user that is not in auth.users is a clear 401, not a 500/503.
+        let (s, e) = json_of(session(Method::GET, "/v1/me").send().await.expect("me")).await;
+        assert_eq!(
+            (s, e["error"]["code"].as_str()),
+            (401, Some("unauthorized"))
+        );
+        assert_eq!(
+            e["error"]["message"],
+            "AUTH_DEV_USER_ID not found in auth.users"
+        );
+        let create = json!({"spec": {"v": 1, "title": "t", "series": [{"kind": "coin", "id": "bonk", "label": "B"}],
+            "range": {"from": "2026-10-01T00:00:00Z", "to": null}}});
+        let (s, _) = json_of(
+            session(Method::POST, "/v1/charts")
+                .json(&create)
+                .send()
+                .await
+                .expect("c"),
+        )
+        .await;
+        assert_eq!(s, 401);
+
+        sqlx::query("insert into auth.users (id) values ($1::uuid)")
+            .bind(DEV_USER)
+            .execute(&pool)
+            .await
+            .expect("user");
+
+        let (s, me) = json_of(session(Method::GET, "/v1/me").send().await.expect("me")).await;
+        assert_eq!(
+            (s, me["plan"].as_str(), me["usage"]["limit"].as_u64()),
+            (200, Some("free"), Some(5))
+        );
+
+        let prompt = json!({"prompt": "$BONK since Oct 3"});
+        let (_, preview) = json_of(
+            session(Method::POST, "/v1/charts/preview")
+                .json(&prompt)
+                .send()
+                .await
+                .expect("preview"),
+        )
+        .await;
+        let spec = preview["spec"].clone();
+
+        // "Call it": the server stamps the anchor and freezes the price
+        let call = json!({"spec": spec, "call": true});
+        let (s, created) = json_of(
+            session(Method::POST, "/v1/charts")
+                .json(&call)
+                .send()
+                .await
+                .expect("create"),
+        )
+        .await;
+        assert_eq!(s, 201, "{created}");
+        let id = created["id"].as_str().expect("id").to_owned();
+        assert_eq!(created["url"], format!("https://plotline.test/c/{id}"));
+        let frozen = created["anchor_price"].as_f64().expect("anchor price");
+
+        let (s, chart) = json_of(
+            internal(&format!("/internal/charts/{id}"))
+                .send()
+                .await
+                .expect("chart"),
+        )
+        .await;
+        assert_eq!(
+            (
+                s,
+                chart["spec"]["anchor"]["kind"].as_str(),
+                chart["owner_plan"].as_str()
+            ),
+            (200, Some("called"), Some("free"))
+        );
+        assert!(chart["spec"]["range"]["to"].is_null());
+        let (s, data) = json_of(
+            internal(&format!("/internal/charts/{id}/data"))
+                .send()
+                .await
+                .expect("data"),
+        )
+        .await;
+        assert_eq!(s, 200);
+        assert_eq!(data["anchor"]["price"].as_f64(), Some(frozen));
+        let (s, _) = json_of(internal("/internal/charts/nope").send().await.expect("404")).await;
+        assert_eq!(s, 404);
+
+        let (_, list) = json_of(
+            session(Method::GET, "/v1/charts?limit=1")
+                .send()
+                .await
+                .expect("list"),
+        )
+        .await;
+        assert_eq!(list["charts"][0]["id"], id.as_str());
+        assert!(list["next_cursor"].is_null());
+
+        // quota: 5 per day, the 6th is refused
+        let plain = json!({"spec": spec, "call": false});
+        for _ in 0..4 {
+            let r = session(Method::POST, "/v1/charts")
+                .json(&plain)
+                .send()
+                .await
+                .expect("create");
+            assert_eq!(r.status(), 201);
+        }
+        let over = session(Method::POST, "/v1/charts")
+            .json(&plain)
+            .send()
+            .await
+            .expect("create");
+        let (s, over) = json_of(over).await;
+        assert_eq!(
+            (s, over["error"]["code"].as_str()),
+            (429, Some("quota_exceeded"))
+        );
+        let (_, me) = json_of(session(Method::GET, "/v1/me").send().await.expect("me")).await;
+        assert_eq!(me["usage"]["charts_today"], 5);
+
+        // invalid specs never reach the database
+        let mut bad = spec.clone();
+        bad["theme"]["accent"] = json!("javascript:");
+        let bad = json!({"spec": bad});
+        let (s, e) = json_of(
+            session(Method::POST, "/v1/charts")
+                .json(&bad)
+                .send()
+                .await
+                .expect("bad"),
+        )
+        .await;
+        assert_eq!(
+            (s, e["error"]["code"].as_str()),
+            (400, Some("invalid_spec"))
+        );
+    }
+}
