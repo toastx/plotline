@@ -13,9 +13,11 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::{
-    coingecko::CoinGecko,
+    api::{
+        coingecko::CoinGecko,
+        routes::{AppState, router},
+    },
     config::{Config, LlmConfig},
-    routes::{AppState, router},
 };
 
 pub const DEV_USER: &str = "6f1c0a52-1b7e-4a53-9d0e-0a1b2c3d4e5f";
@@ -201,7 +203,6 @@ fn config(llm_base: Option<String>) -> Config {
         database_url: None,
         supabase_url: None,
         public_web_url: "https://plotline.test".into(),
-        checkout: None,
         llm: llm_base.map(|base_url| LlmConfig {
             base_url,
             api_key: "llm-key".to_owned().into(),
@@ -220,22 +221,6 @@ pub async fn state_with(llm: bool, db: Option<PgPool>) -> AppState {
         .expect("client")
         .with_base_url(&base);
     AppState::new(config(llm.then_some(base)), cg, db).expect("state")
-}
-
-/// App state with plan checkout enabled against the mock Solana RPC at `rpc_url`.
-pub async fn state_with_checkout(db: PgPool, rpc_url: &str) -> AppState {
-    let base = mock_upstreams().await;
-    let cg = CoinGecko::new("test-key".into())
-        .expect("client")
-        .with_base_url(&base);
-    let mut cfg = config(None);
-    cfg.checkout = Some(crate::config::CheckoutConfig {
-        rpc_url: rpc_url.to_owned().into(),
-        treasury: crate::solana::tests::TREASURY.into(),
-        usdc_mint: crate::solana::tests::MINT.into(),
-        price_base: 5_000_000,
-    });
-    AppState::new(cfg, cg, Some(db)).expect("state")
 }
 
 pub async fn test_state(llm: bool) -> AppState {
