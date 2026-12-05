@@ -1,5 +1,5 @@
-import Builder from "@/components/builder/Builder";
+import HomeShell from "@/components/home/HomeShell";
 
 export default function Home() {
-  return <Builder />;
+  return <HomeShell />;
 }

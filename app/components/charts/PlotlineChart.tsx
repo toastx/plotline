@@ -1,0 +1,185 @@
+'use client';
+// The "Plotline" chart style (Claude Design: PlotlineChart.dc.html), drawn from real (spec, data).
+import { ChartSpline, Download, MapPin, MousePointerClick, Sparkles, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ChartData, ChartSpec } from '@plotline/types';
+import { buildModel, fmtDay, fmtPct, fmtSignedUsd, partsText } from '@/lib/charts/model';
+import { geometry, hoverAt, overlays, pctOf, rangeFrom, timeAt, tooltipPos, visibleRanges, walletLine, windowLines } from '@/lib/charts/plotline';
+import './plotline.css';
+
+export type PlotlineChartProps = {
+    spec: ChartSpec;
+    data: ChartData;
+    /** Show the plotline wordmark in the footer. */
+    wordmark?: boolean;
+    /** Small pill next to the title, e.g. "Suggested". */
+    tag?: string;
+    plotHeight?: number;
+    /** Replaces the "since Sep 6" subtitle next to the title. */
+    subtitle?: string;
+    showTitle?: boolean;
+    /** Click on the plot reports the time under the pointer (e.g. to add an annotation there). */
+    onPlotClick?: (t: number) => void;
+    /** Fill the parent's height (iframe embed): the plot takes whatever the header and footer leave. */
+    fill?: boolean;
+    /** Static hover (unix seconds), shown until the pointer moves over the plot. */
+    hoverT?: number;
+    /** Text for the hint pill next to the static hover point, e.g. "Hover to inspect". */
+    hoverHint?: string;
+    /** Range segmented control (client-side window into the loaded data) + download button. Default true. */
+    showToolbar?: boolean;
+    /** Chart id: enables the download button (the PNG card from /api/render). */
+    chartId?: string;
+    showReadouts?: boolean;
+    showFooter?: boolean;
+    /** No background and no border, to sit on any page. */
+    transparent?: boolean;
+    borderless?: boolean;
+};
+
+export default function PlotlineChart({
+    spec, data, wordmark = false, tag, plotHeight = 360, subtitle: subtitleProp, showTitle = true, onPlotClick, fill = false, hoverT, hoverHint, showToolbar = true, chartId,
+    showReadouts = true, showFooter = true, transparent = false, borderless = false,
+}: PlotlineChartProps) {
+    const plotRef = useRef<HTMLDivElement>(null);
+    const [size, setSize] = useState({ w: 800, h: plotHeight });
+    useEffect(() => {
+        const el = plotRef.current;
+        if (!el) return;
+        const ro = new ResizeObserver(() => setSize(s => {
+            const h = fill ? el.offsetHeight : plotHeight;
+            return Math.abs(el.offsetWidth - s.w) > 1 || h !== s.h ? { w: el.offsetWidth, h } : s;
+        }));
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [fill, plotHeight]);
+    const W = size.w, H = size.h;
+
+    const m = useMemo(() => buildModel(spec, data), [spec, data]);
+    const ranges = useMemo(() => visibleRanges(m), [m]);
+    const [range, setRange] = useState('ALL');
+    const active = ranges.includes(range) ? range : 'ALL';
+    const from = rangeFrom(m, active), to = m.t1;
+    const lines = useMemo(() => windowLines(m, from), [m, from]);
+    const g = useMemo(() => {
+        const avg = m.wallet?.avgBuy;
+        return geometry(lines, from, to, W, H, avg ? [pctOf(lines[walletLine(m)], avg)] : []);
+    }, [m, lines, from, to, W, H]);
+    const o = useMemo(() => overlays(m, lines, g), [m, lines, g]);
+
+    // The pointer wins over the static `hoverT`; leaving the plot falls back to it
+    const [px, setPx] = useState<number | null>(null);
+    const hoverTime = px !== null ? timeAt(g, from, to, px) : hoverT !== undefined ? Math.min(Math.max(hoverT, from), to) : null;
+    const h = hoverTime !== null ? hoverAt(lines, g, hoverTime) : null;
+    const tip = h && tooltipPos(h.hx, W, h.hy1, H);
+    const wallet = spec.wallet && m.wallet ? { ...m.wallet, address: spec.wallet.address } : undefined;
+    const dashes = [undefined, '4 3', '1 3'];
+    const subtitle = subtitleProp ?? (spec.range.to ? `${fmtDay(from)} – ${fmtDay(to)}` : `since ${fmtDay(from)}`);
+
+    return (
+        <div className={`pl pl-card${transparent ? ' pl-card--clear' : ''}${borderless ? ' pl-card--borderless' : ''}${fill ? ' pl-card--fill' : ''}`} data-theme={spec.theme.mode}>
+            <div className="pl-row">
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, minWidth: 0 }}>
+                    {showTitle && <span className="pl-title">{spec.title}</span>}
+                    <span className="pl-subtitle">{subtitle}</span>
+                    {tag && <span className="pl-tag"><Sparkles size={12} />{tag}</span>}
+                </div>
+                {showToolbar && (
+                    <div className="pl-tools">
+                        {ranges.length > 1 && (
+                            <div className="pl-seg" role="group" aria-label="Range">
+                                {ranges.map(r => <button key={r} type="button" aria-pressed={r === active} onClick={() => { setRange(r); setPx(null); }}>{r}</button>)}
+                            </div>
+                        )}
+                        {chartId && <a className="pl-dl" href={`/api/render/${encodeURIComponent(chartId)}?size=card`} download={`${chartId}.png`} aria-label="Download image"><Download size={16} /></a>}
+                    </div>
+                )}
+            </div>
+
+            {showReadouts && <div className="pl-readouts">
+                {lines.map(l => (
+                    <div key={l.label} className="pl-readout">
+                        <span className="pl-sym"><span className="pl-dot" style={{ background: l.color }} />{l.label}</span>
+                        <span style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
+                            <span className="pl-price">
+                                <span className="pl-price-dim">{l.price.muted}</span>{l.price.strong}<span className="pl-price-dim">{l.price.tail}</span>
+                            </span>
+                            <span className="pl-change" style={{ color: l.change >= 0 ? 'var(--positive)' : 'var(--negative)' }}>{fmtPct(l.change)}</span>
+                        </span>
+                    </div>
+                ))}
+                {wallet && (
+                    <span className="pl-wallet">
+                        <Wallet size={14} />
+                        <span>{`${wallet.address.slice(0, 4)}…${wallet.address.slice(-4)}`}</span>
+                        <span style={{ color: wallet.realized >= 0 ? 'var(--positive)' : 'var(--negative)' }}>{partsText(fmtSignedUsd(wallet.realized))} realized</span>
+                        <span style={{ color: 'var(--text-tertiary)' }}>·</span>
+                        <span style={{ color: wallet.unrealized >= 0 ? 'var(--positive)' : 'var(--negative)' }}>{partsText(fmtSignedUsd(wallet.unrealized))} unrealized</span>
+                    </span>
+                )}
+            </div>}
+
+            <div ref={plotRef} className="pl-plot" style={{ ...(fill ? { flex: 1, minHeight: 160 } : { height: plotHeight }), cursor: onPlotClick ? 'pointer' : undefined }}
+                onPointerMove={e => setPx(e.clientX - e.currentTarget.getBoundingClientRect().left)} onPointerLeave={() => setPx(null)}
+                onClick={onPlotClick ? () => hoverTime !== null && onPlotClick(hoverTime) : undefined}>
+                <svg width={W} height={H} aria-hidden>
+                    <line x1={g.l} x2={g.r} y1={g.zeroY} y2={g.zeroY} stroke="var(--text-tertiary)" strokeOpacity={0.35} strokeDasharray="2 4" />
+                    {g.stems.map(s => <line key={s.t} x1={s.x} x2={s.x} y1={s.y} y2={g.bottom} stroke={lines[0].color} strokeOpacity={h ? (s.t >= h.t ? 0.38 : 0.16) : 0.3} />)}
+                    {o.anchor && <line x1={o.anchor.x} x2={o.anchor.x} y1={g.top} y2={g.bottom} stroke="#FF8600" strokeWidth={1.5} strokeDasharray="4 4" />}
+                    {o.events.map(e => <line key={e.x} x1={e.x} x2={e.x} y1={28} y2={e.y} stroke="var(--text-tertiary)" strokeOpacity={0.6} strokeDasharray="1 3" />)}
+                    {o.avg && <line x1={g.l} x2={g.r} y1={o.avg.y} y2={o.avg.y} stroke="var(--positive)" strokeOpacity={0.8} strokeDasharray="6 4" />}
+                    {/* drawn back to front so series 1 sits on top */}
+                    {[...lines.keys()].reverse().map(i => (
+                        <path key={lines[i].label} d={g.paths[i]} fill="none" stroke={lines[i].color} strokeWidth={i ? 1.5 : 2}
+                            strokeDasharray={dashes[i]} strokeLinejoin="round" strokeLinecap="round" />
+                    ))}
+                    {h && <line x1={h.hx} x2={h.hx} y1={g.top} y2={g.bottom} stroke={lines[0].color} strokeWidth={1.5} />}
+                    {h && h.hy2 !== undefined && <circle cx={h.hx} cy={h.hy2} r={3.5} fill={lines[1].color} />}
+                    {h && <circle cx={h.hx} cy={h.hy1} r={5.5} fill="var(--bg-canvas)" stroke={lines[0].color} strokeWidth={2} />}
+                    {o.trades.map(t => <path key={t.d} d={t.d} fill={t.kind === 'buy' ? 'var(--positive)' : 'var(--negative)'} stroke="var(--bg-canvas)" strokeWidth={1.5} strokeLinejoin="round" />)}
+                </svg>
+                {g.yTicks.map(k => <span key={k.label} className="pl-tick" style={{ left: 0, top: k.top, transform: 'translateY(-50%)' }}>{k.label}</span>)}
+                {g.xTicks.map(k => <span key={k.left} className="pl-tick" style={{ left: k.left, bottom: 0, transform: 'translateX(-50%)' }}>{k.label}</span>)}
+                {o.events.map(e => e.pill && (
+                    <span key={e.x} className="pl-pill" style={{ left: e.pill.cx, top: 4, transform: 'translateX(-50%)' }}>
+                        <span className="pl-dot" style={{ width: 6, height: 6, background: '#AEB8FE' }} />{e.pill.text}
+                    </span>
+                ))}
+                {o.anchor && (
+                    <span className="pl-pill pl-pill-anchor" style={{ left: o.anchor.labelX, top: 4, transform: o.anchor.flip ? 'translateX(-100%)' : undefined }}>
+                        <MapPin size={12} />{o.anchor.label}
+                    </span>
+                )}
+                {o.anchor?.since && (
+                    <span className="pl-pill pl-pill-since" style={{
+                        left: o.anchor.since.x, top: o.anchor.since.y, transform: 'translate(calc(-100% - 10px), -130%)',
+                        background: o.anchor.since.up ? 'var(--positive)' : 'var(--negative)',
+                    }}>
+                        {o.anchor.since.up ? <TrendingUp size={12} /> : <TrendingDown size={12} />}{o.anchor.since.text}
+                    </span>
+                )}
+                {o.avg && <span className="pl-avg" style={{ left: g.l, top: o.avg.y }}>{o.avg.label}</span>}
+                {h && tip && (
+                    <div className="pl-tip" style={tip}>
+                        <span className="pl-tip-date">{h.date}</span>
+                        {h.rows.map(r => (
+                            <div key={r.label} className="pl-tip-row">
+                                <span className="pl-dot" style={{ background: r.color }} />
+                                <span className="pl-tip-sym">{r.label}</span>
+                                <span className="pl-tip-val">{r.value}</span>
+                            </div>
+                        ))}
+                    </div>
+                )}
+                {h && hoverHint && (
+                    <span className="pl-hint" style={{ left: h.hx + 14, top: Math.min(h.hy1 + 20, g.bottom - 36) }}><MousePointerClick size={13} />{hoverHint}</span>
+                )}
+            </div>
+
+            {showFooter && <div className="pl-footer">
+                <span className="pl-credit">Data by CoinGecko</span>
+                {wordmark && <a className="pl-mark" href="/" target="_top"><ChartSpline size={15} color="#758BFD" />plotline</a>}
+            </div>}
+        </div>
+    );
+}

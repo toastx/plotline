@@ -171,7 +171,7 @@ function scene(spec: ChartSpec, data: ChartData, size: Size) {
         const r = ref(fallback);
         if (!r) return;
         const y = g.ys(r.v), a = r.a;
-        const since = a ? data.stats.since_anchor_pct : null, sinceTxt = since == null ? '' : ` · ${fmtPct(since)} since ${a?.kind}`;
+        const since = a ? data.stats.since_anchor_pct : null, sinceTxt = since == null ? '' : ` · ${fmtPct(since)} since ${ANCHOR_LABEL[a!.kind].toLowerCase()}`;
         const runs: Run[] = a
             ? [{ p: `${ANCHOR_LABEL[a.kind]} at `, fill: th.muted }, { p: priceParts(a.price), w: 500 }, { p: ` · ${fmtStamp(a.t)}`, fill: th.muted }, ...(since == null ? [] : [{ p: sinceTxt, fill: pctColor(since), w: 500 }])]
             : [{ p: 'Range start', fill: th.muted }];

@@ -349,7 +349,7 @@ export default function MultiLayerCanvas({ spec, data, wordmark = false, embed =
 
         // "Called at $x · date" stamp over the data
         if (ref !== undefined && thr > yTop - 20 && thr < Y1 + 20) {
-            const since = m.anchor ? stats.since_anchor_pct : null, sinceTxt = since == null ? '' : ` · ${fmtPct(since)} since ${m.anchor?.kind}`;
+            const since = m.anchor ? stats.since_anchor_pct : null, sinceTxt = since == null ? '' : ` · ${fmtPct(since)} since ${ANCHOR_LABEL[m.anchor!.kind].toLowerCase()}`;
             const runs: Run[] = m.anchor
                 ? [{ p: `${ANCHOR_LABEL[m.anchor.kind]} at `, fill: th.muted }, { p: priceParts(m.anchor.price), fill: th.text, w: 500 }, { p: ` · ${fmtStamp(m.anchor.t)}`, fill: th.muted }, ...(since == null ? [] : [{ p: sinceTxt, fill: since >= 0 ? th.pos : th.neg, w: 500 }])]
                 : [{ p: 'Range start', fill: th.muted }];

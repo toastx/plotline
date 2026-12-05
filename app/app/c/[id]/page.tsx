@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import MultiLayerCanvas from "@/components/dashboard/MultiLayerCanvas";
+import SharePageView from "@/components/share/SharePageView";
 import { getChartDataOnce, getChartOnce } from "@/lib/api";
 import { fmtPct, fmtPrice } from "@/lib/charts/model";
 
@@ -9,15 +8,16 @@ import { fmtPct, fmtPrice } from "@/lib/charts/model";
 export const instant = false;
 
 const HOUR_MS = 3_600_000;
+const WORD = { called: "shared", published: "published" } as const;
 
 export async function generateMetadata({ params, searchParams }: PageProps<"/c/[id]">): Promise<Metadata> {
   const { id } = await params;
   const { s } = await searchParams;
   const [{ spec }, data] = await Promise.all([getChartOnce(id), getChartDataOnce(id)]);
-  const since = data.anchor && data.stats.since_anchor_pct != null ? data.stats.since_anchor_pct : null;
-  const title = since == null || !data.anchor ? `${spec.title} | plotline` : `${fmtPct(since)} since ${data.anchor.kind} | ${spec.title}`;
-  const description = since == null || !data.anchor ? (spec.prompt ?? spec.title) : `${spec.title}. ${data.anchor.kind === "called" ? "Called" : "Published"} at ${fmtPrice(data.anchor.price)}, ${fmtPct(since)} since.`;
-  // `t` rolls hourly so re-crawls get a fresh card. `s` (Receipts) only makes the URL unique: the card image ignores it.
+  const a = data.anchor, since = a && data.stats.since_anchor_pct != null ? data.stats.since_anchor_pct : null;
+  const title = since == null || !a ? `${spec.title} | plotline` : `${fmtPct(since)} since ${WORD[a.kind]} | ${spec.title}`;
+  const description = since == null || !a ? (spec.prompt ?? spec.title) : `${spec.title}. ${a.kind === "called" ? "Shared" : "Published"} at ${fmtPrice(a.price)}, ${fmtPct(since)} since.`;
+  // `t` rolls hourly so re-crawls get a fresh card. `s` only makes the URL unique (it busts X's per-URL card cache); the card image ignores it.
   const share = typeof s === "string" && /^\d{1,12}$/.test(s) ? `&s=${s}` : "";
   const image = { url: `/api/render/${encodeURIComponent(id)}?size=card&t=${Math.floor(Date.now() / HOUR_MS)}${share}`, width: 1200, height: 630, alt: description };
   return {
@@ -31,21 +31,5 @@ export async function generateMetadata({ params, searchParams }: PageProps<"/c/[
 export default async function SharePage({ params }: PageProps<"/c/[id]">) {
   const { id } = await params;
   const [chart, data] = await Promise.all([getChartOnce(id), getChartDataOnce(id)]);
-  const dark = chart.spec.theme.mode === "dark";
-
-  return (
-    <main
-      className="flex min-h-screen flex-col items-center justify-center gap-8 p-6"
-      style={{ background: dark ? "#070708" : "#E9E7E2" }}
-    >
-      <MultiLayerCanvas spec={chart.spec} data={data} wordmark={chart.owner_plan === "free"} />
-      <Link
-        href="/"
-        className="rounded-full px-6 py-3 text-sm font-medium transition-opacity hover:opacity-80"
-        style={{ background: dark ? "#F4F4F5" : "#0B0B0C", color: dark ? "#0B0B0C" : "#F4F4F5" }}
-      >
-        Make your own chart
-      </Link>
-    </main>
-  );
+  return <SharePageView id={id} spec={chart.spec} data={data} wordmark={chart.owner_plan === "free"} />;
 }
