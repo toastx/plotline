@@ -1,0 +1,68 @@
+// Browser client for the Rust session routes (POST /v1/charts/preview, POST /v1/charts, GET /v1/tokens/search).
+import type {
+    ApiError, ChartListResponse, CreateChartRequest, CreateChartResponse, MeResponse, PreviewRequest, PreviewResponse, TokenResult, TokenSearchResponse,
+} from '@plotline/types';
+import { DEV_AUTH, supabase } from './auth.ts';
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8080';
+
+/**
+ * The only place the session token comes from: `Bearer dev` when NEXT_PUBLIC_DEV_AUTH=1 (override for local dev),
+ * otherwise the Supabase access token (refreshed by the SDK when it has expired), or null when signed out.
+ */
+export async function getAccessToken(): Promise<string | null> {
+    if (DEV_AUTH) return 'dev';
+    return (await supabase()?.auth.getSession())?.data.session?.access_token ?? null;
+}
+
+/** A non-2xx API response (or a transport failure, `status` 0) in the API.md error shape. */
+export class ApiFailure extends Error {
+    readonly status: number;
+    readonly code: string;
+    readonly reqId?: string;
+    /** Present on `token_not_found`: the closest matches. */
+    readonly candidates?: TokenResult[];
+    /** Present on `token_not_found`: the first unknown name as typed (minus a leading `$`). */
+    readonly query?: string;
+
+    constructor(status: number, code: string, message: string, reqId?: string, candidates?: TokenResult[], query?: string) {
+        super(message);
+        this.name = 'ApiFailure';
+        this.status = status;
+        this.code = code;
+        this.reqId = reqId;
+        this.candidates = candidates;
+        this.query = query;
+    }
+}
+
+export const isAbort = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
+
+async function call<T>(path: string, signal: AbortSignal | undefined, json?: unknown): Promise<T> {
+    const token = await getAccessToken();
+    if (!token) throw new ApiFailure(401, 'unauthorized', 'Sign in to create charts.');
+    let res: Response;
+    try {
+        res = await fetch(API_URL + path, {
+            method: json === undefined ? 'GET' : 'POST',
+            headers: { Authorization: `Bearer ${token}`, ...(json === undefined ? {} : { 'Content-Type': 'application/json' }) },
+            body: json === undefined ? undefined : JSON.stringify(json),
+            signal,
+        });
+    } catch (e) {
+        if (isAbort(e)) throw e;
+        throw new ApiFailure(0, 'network', `Can't reach the API at ${API_URL}. Is it running, and is CORS set to this origin?`);
+    }
+    if (res.ok) return (await res.json()) as T;
+    const body = (await res.json().catch(() => null)) as Partial<ApiError> | null;
+    const e = body?.error;
+    throw new ApiFailure(res.status, e?.code ?? 'unknown', e?.message ?? res.statusText, e?.req_id, e?.candidates, e?.query);
+}
+
+export const previewChart = (body: PreviewRequest, signal?: AbortSignal) => call<PreviewResponse>('/v1/charts/preview', signal, body);
+export const createChart = (body: CreateChartRequest, signal?: AbortSignal) => call<CreateChartResponse>('/v1/charts', signal, body);
+export const searchTokens = (q: string, signal?: AbortSignal) =>
+    call<TokenSearchResponse>(`/v1/tokens/search?q=${encodeURIComponent(q)}`, signal).then(r => r.results);
+export const getMe = (signal?: AbortSignal) => call<MeResponse>('/v1/me', signal);
+export const listCharts = (cursor?: string | null, signal?: AbortSignal) =>
+    call<ChartListResponse>(`/v1/charts?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, signal);
