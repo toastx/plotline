@@ -171,7 +171,11 @@ pub async fn mock_upstreams() -> String {
             .route("/onchain/networks/solana/tokens/{addr}/ohlcv/{tf}", get(ohlcv))
             .route("/onchain/networks/solana/wallets/{w}/trades", get(wallet_trades))
             .route("/onchain/wallets/{w}/pnl", get(wallet_pnl))
-            .route("/chat/completions", post(chat)),
+            .route("/chat/completions", post(chat))
+            .route(
+                "/auth/v1/.well-known/jwks.json",
+                get(|| async { Json(json!({"keys": []})) }),
+            ),
     )
     .await
 }
@@ -197,6 +201,8 @@ fn config(llm_base: Option<String>) -> Config {
         }),
         #[cfg(debug_assertions)]
         auth_dev_user_id: Some(DEV_USER.into()),
+        client_ip_header: None,
+        anon_preview_per_min: 10,
         port: 0,
     }
 }
@@ -206,6 +212,15 @@ pub async fn state_with(llm: bool, db: Option<PgPool>) -> AppState {
     let base = mock_upstreams().await;
     let cg = CoinGecko::new("test-key".into()).expect("client").with_base_url(&base);
     AppState::new(config(llm.then_some(base)), cg, db).expect("state")
+}
+
+/// Like [`state_with`] (LLM on, no database) after `tweak(config, mock_base_url)`.
+pub async fn state_tweaked(tweak: impl FnOnce(&mut Config, &str)) -> AppState {
+    let base = mock_upstreams().await;
+    let cg = CoinGecko::new("test-key".into()).expect("client").with_base_url(&base);
+    let mut cfg = config(Some(base.clone()));
+    tweak(&mut cfg, &base);
+    AppState::new(cfg, cg, None).expect("state")
 }
 
 pub async fn test_state(llm: bool) -> AppState {
