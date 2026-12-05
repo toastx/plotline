@@ -56,11 +56,7 @@ fn to_trade(raw: &TradeAttributes, token: &str) -> Option<Trade> {
     let (kind, amount, price) = if raw.to_token_address == token {
         (TradeKind::Buy, &raw.to_token_amount, &raw.price_to_in_usd)
     } else if raw.from_token_address == token {
-        (
-            TradeKind::Sell,
-            &raw.from_token_amount,
-            &raw.price_from_in_usd,
-        )
+        (TradeKind::Sell, &raw.from_token_amount, &raw.price_from_in_usd)
     } else {
         return None;
     };
@@ -83,11 +79,7 @@ fn windows(from: i64, to: i64) -> Vec<(i64, i64)> {
 }
 
 /// All trades of one window, following `next_cursor`.
-async fn window_trades(
-    cg: &CoinGecko,
-    w: &WalletSpec,
-    window: (i64, i64),
-) -> Result<Vec<(String, Trade)>, AppError> {
+async fn window_trades(cg: &CoinGecko, w: &WalletSpec, window: (i64, i64)) -> Result<Vec<(String, Trade)>, AppError> {
     let mut out = Vec::new();
     let mut cursor: Option<String> = None;
     for _ in 0..MAX_PAGES {
@@ -170,29 +162,16 @@ fn average_cost(trades: &[Trade]) -> (f64, f64, f64) {
             TradeKind::Sell => {}
         }
     }
-    let avg_buy = if bought_qty > 0.0 {
-        bought_usd / bought_qty
-    } else {
-        0.0
-    };
+    let avg_buy = if bought_qty > 0.0 { bought_usd / bought_qty } else { 0.0 };
     let mark = trades.last().map_or(0.0, |t| t.price_usd);
     (avg_buy, realized, qty * mark - cost)
 }
 
 /// Trades in `[from, to]` plus PnL figures. PnL comes from CoinGecko (all-time) when it has
 /// the token, otherwise it is computed from the in-range trades.
-pub async fn fetch(
-    cg: &CoinGecko,
-    w: &WalletSpec,
-    from: i64,
-    to: i64,
-) -> Result<WalletData, AppError> {
+pub async fn fetch(cg: &CoinGecko, w: &WalletSpec, from: i64, to: i64) -> Result<WalletData, AppError> {
     let (pages, pnl) = futures::join!(
-        try_join_all(
-            windows(from, to)
-                .into_iter()
-                .map(|win| window_trades(cg, w, win))
-        ),
+        try_join_all(windows(from, to).into_iter().map(|win| window_trades(cg, w, win))),
         token_pnl(cg, w)
     );
     let mut seen = HashSet::new();
@@ -230,11 +209,7 @@ mod tests {
     const TOKEN: &str = "TOKEN";
 
     fn raw(kind_buy: bool, ts: &str, amount: &str, price: &str, usd: &str) -> TradeAttributes {
-        let (from, to) = if kind_buy {
-            ("USDC", TOKEN)
-        } else {
-            (TOKEN, "USDC")
-        };
+        let (from, to) = if kind_buy { ("USDC", TOKEN) } else { (TOKEN, "USDC") };
         TradeAttributes {
             block_timestamp: ts.parse().expect("ts"),
             tx_hash: "sig".into(),
@@ -261,17 +236,12 @@ mod tests {
 
     #[test]
     fn direction_follows_the_token_side() {
-        let buy = to_trade(
-            &raw(true, "2026-10-03T00:00:00Z", "100", "0.5", "50"),
-            TOKEN,
-        )
-        .expect("buy");
+        let buy = to_trade(&raw(true, "2026-10-03T00:00:00Z", "100", "0.5", "50"), TOKEN).expect("buy");
         assert_eq!(
             (buy.kind, buy.amount, buy.price_usd, buy.usd),
             (TradeKind::Buy, 100.0, 0.5, 50.0)
         );
-        let sell =
-            to_trade(&raw(false, "2026-10-03T00:00:00Z", "10", "0.7", "7"), TOKEN).expect("sell");
+        let sell = to_trade(&raw(false, "2026-10-03T00:00:00Z", "10", "0.7", "7"), TOKEN).expect("sell");
         assert_eq!(sell.kind, TradeKind::Sell);
         assert!(to_trade(&raw(true, "2026-10-03T00:00:00Z", "1", "x", "1"), TOKEN).is_none());
         assert!(to_trade(&raw(true, "2026-10-03T00:00:00Z", "1", "1", "1"), "OTHER").is_none());
@@ -301,10 +271,7 @@ mod tests {
         assert!((realized - 100.0).abs() < 1e-9);
         // 150 left, cost 300, marked at 4.0
         assert!((unrealized - 300.0).abs() < 1e-9);
-        assert_eq!(
-            average_cost(&[trade(TradeKind::Sell, 1, 5.0, 1.0)]),
-            (0.0, 0.0, 0.0)
-        );
+        assert_eq!(average_cost(&[trade(TradeKind::Sell, 1, 5.0, 1.0)]), (0.0, 0.0, 0.0));
     }
 
     #[test]

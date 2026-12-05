@@ -33,9 +33,7 @@ pub fn validate(spec: &ChartSpec, now: DateTime<Utc>) -> Result<(), AppError> {
     }
     for s in &spec.series {
         let ok = match s {
-            SeriesSpec::Onchain {
-                network, address, ..
-            } => network == "solana" && is_solana_address(address),
+            SeriesSpec::Onchain { network, address, .. } => network == "solana" && is_solana_address(address),
             SeriesSpec::Coin { id, .. } => !id.is_empty(),
         };
         if !ok {
@@ -51,10 +49,7 @@ pub fn validate(spec: &ChartSpec, now: DateTime<Utc>) -> Result<(), AppError> {
                 .iter()
                 .flat_map(|a| [&a.label].into_iter().chain(&a.short)),
         );
-    if texts
-        .into_iter()
-        .any(|t| t.chars().count() > MAX_TEXT_CHARS)
-    {
+    if texts.into_iter().any(|t| t.chars().count() > MAX_TEXT_CHARS) {
         return invalid("title, labels and annotations are limited to 120 characters");
     }
     if spec.annotations.len() > MAX_ANNOTATIONS {
@@ -129,13 +124,7 @@ mod tests {
 
     #[test]
     fn rejects_inverted_or_future_start() {
-        assert!(
-            validate(
-                &spec(1, "2026-09-03T00:00:00Z", Some("2026-09-02T00:00:00Z")),
-                now()
-            )
-            .is_err()
-        );
+        assert!(validate(&spec(1, "2026-09-03T00:00:00Z", Some("2026-09-02T00:00:00Z")), now()).is_err());
         assert!(validate(&spec(1, "2027-01-01T00:00:00Z", None), now()).is_err());
     }
 

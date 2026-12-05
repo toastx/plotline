@@ -18,9 +18,9 @@ use crate::{
     db,
     error::AppError,
     types::{
-        AnchorKind, AnchorSpec, Annotation, ChartData, ChartListResponse, ChartSpec,
-        CreateChartRequest, CreateChartResponse, InternalChartResponse, MeResponse, Plan, Range,
-        SeriesSpec, Theme, Usage, Variant, WalletSpec,
+        AnchorKind, AnchorSpec, Annotation, ChartData, ChartListResponse, ChartSpec, CreateChartRequest,
+        CreateChartResponse, InternalChartResponse, MeResponse, Plan, Range, SeriesSpec, Theme, Usage, Variant,
+        WalletSpec,
     },
 };
 
@@ -81,8 +81,7 @@ pub async fn create(
     let profile = profile_of(pool, &user).await?;
     let limit = daily_limit(profile.plan);
     let over = |used: u32| limit.is_some_and(|l| used >= l);
-    let quota_error =
-        || AppError::QuotaExceeded(format!("Free plan: {FREE_DAILY_LIMIT} charts per day"));
+    let quota_error = || AppError::QuotaExceeded(format!("Free plan: {FREE_DAILY_LIMIT} charts per day"));
     if over(db::charts_today(pool, &user).await?) {
         return Err(quota_error());
     }
@@ -221,9 +220,7 @@ pub async fn internal_chart(
             created_at: now,
         }));
     }
-    let row = db::get_chart(state.pool()?, &id)
-        .await?
-        .ok_or(AppError::NotFound)?;
+    let row = db::get_chart(state.pool()?, &id).await?.ok_or(AppError::NotFound)?;
     Ok(Json(InternalChartResponse {
         id,
         spec: row.spec,
@@ -245,14 +242,10 @@ pub async fn internal_chart_data(
             let (spec, frozen) = if let Some(spec) = builtin_spec(&id, now) {
                 (spec, None)
             } else {
-                let row = db::get_chart(state.pool()?, &id)
-                    .await?
-                    .ok_or(AppError::NotFound)?;
+                let row = db::get_chart(state.pool()?, &id).await?.ok_or(AppError::NotFound)?;
                 (row.spec, row.anchor_price)
             };
-            builder::build(&state.cg, &spec, now, frozen)
-                .await
-                .map(Arc::new)
+            builder::build(&state.cg, &spec, now, frozen).await.map(Arc::new)
         })
         .await
         .map_err(|e| (*e).clone())?;

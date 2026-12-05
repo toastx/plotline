@@ -106,9 +106,7 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let mut res = self.status().into_response();
         let (query, candidates) = match &self {
-            Self::TokenNotFound {
-                query, candidates, ..
-            } => (query.clone(), candidates.clone()),
+            Self::TokenNotFound { query, candidates, .. } => (query.clone(), candidates.clone()),
             _ => (None, Vec::new()),
         };
         res.extensions_mut().insert(ErrorInfo {

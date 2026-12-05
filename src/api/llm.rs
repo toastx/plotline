@@ -78,11 +78,7 @@ fn lenient_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DateTime<Utc>>,
 /// Cache key: normalised prompt plus the UTC day, because "last 3 months" means something
 /// different tomorrow.
 pub fn cache_key(prompt: &str, today: NaiveDate) -> String {
-    let normalised = prompt
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
+    let normalised = prompt.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
     Sha256::digest(format!("{today}|{normalised}"))
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -152,9 +148,7 @@ pub struct Llm {
 impl Llm {
     pub fn new(cfg: &LlmConfig) -> anyhow::Result<Self> {
         Ok(Self {
-            http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(20))
-                .build()?,
+            http: reqwest::Client::builder().timeout(Duration::from_secs(20)).build()?,
             base_url: cfg.base_url.clone(),
             key: cfg.api_key.clone(),
             model: cfg.model.clone(),
@@ -192,10 +186,7 @@ impl Llm {
             tracing::error!(status = res.status().as_u16(), "llm error status");
             return Err(unavailable("error status"));
         }
-        let reply: Value = res
-            .json()
-            .await
-            .map_err(|_| unavailable("unreadable body"))?;
+        let reply: Value = res.json().await.map_err(|_| unavailable("unreadable body"))?;
         reply
             .pointer("/choices/0/message/content")
             .and_then(Value::as_str)
@@ -215,21 +206,10 @@ fn parse_date(words: &[&str], now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     const WITH_YEAR: [&str; 3] = ["%B %d %Y", "%d %B %Y", "%Y-%m-%d"];
     const NO_YEAR: [&str; 2] = ["%B %d %Y", "%d %B %Y"];
     // "October 2026" must not parse as day 20, year 26.
-    let to_utc = |d: NaiveDate| {
-        d.and_hms_opt(0, 0, 0)
-            .filter(|_| d.year() >= 2000)
-            .map(|d| d.and_utc())
-    };
+    let to_utc = |d: NaiveDate| d.and_hms_opt(0, 0, 0).filter(|_| d.year() >= 2000).map(|d| d.and_utc());
     for n in (1..=words.len().min(3)).rev() {
-        let text = words[..n]
-            .iter()
-            .map(|w| clean(w))
-            .collect::<Vec<_>>()
-            .join(" ");
-        if let Some(d) = WITH_YEAR
-            .iter()
-            .find_map(|f| NaiveDate::parse_from_str(&text, f).ok())
-        {
+        let text = words[..n].iter().map(|w| clean(w)).collect::<Vec<_>>().join(" ");
+        if let Some(d) = WITH_YEAR.iter().find_map(|f| NaiveDate::parse_from_str(&text, f).ok()) {
             return to_utc(d);
         }
         for year in [now.year(), now.year() - 1] {
@@ -329,10 +309,7 @@ mod tests {
         );
         assert_eq!(s.tokens, ["bonk", "wif", mint]);
         assert_eq!(s.from, Some("2026-01-15T00:00:00Z".parse().expect("date")));
-        assert_eq!(
-            (s.theme, s.variant),
-            (Some(ThemeMode::Light), Some(Variant::Hairline))
-        );
+        assert_eq!((s.theme, s.variant), (Some(ThemeMode::Light), Some(Variant::Hairline)));
         let none = keyword_spec("what is the weather", now());
         assert!(none.tokens.is_empty() && none.from.is_none());
     }
@@ -340,14 +317,8 @@ mod tests {
     #[test]
     fn dates_without_a_year_never_land_in_the_future() {
         let w = |s: &str| parse_date(&s.split_whitespace().collect::<Vec<_>>(), now());
-        assert_eq!(
-            w("Dec 25"),
-            Some("2025-12-25T00:00:00Z".parse().expect("d"))
-        );
-        assert_eq!(
-            w("3 October, 2025"),
-            Some("2025-10-03T00:00:00Z".parse().expect("d"))
-        );
+        assert_eq!(w("Dec 25"), Some("2025-12-25T00:00:00Z".parse().expect("d")));
+        assert_eq!(w("3 October, 2025"), Some("2025-10-03T00:00:00Z".parse().expect("d")));
         assert_eq!(w("October 3rd nonsense"), None);
         assert_eq!(w("garbage"), None);
     }
@@ -366,13 +337,7 @@ mod tests {
         assert!(serde_json::from_str::<LlmSpec>(r#"{"tokens":[],"from":"soon"}"#).is_err());
 
         let day = now().date_naive();
-        assert_eq!(
-            cache_key("  BONK  vs\nWIF ", day),
-            cache_key("bonk vs wif", day)
-        );
-        assert_ne!(
-            cache_key("bonk", day),
-            cache_key("bonk", day.succ_opt().expect("next"))
-        );
+        assert_eq!(cache_key("  BONK  vs\nWIF ", day), cache_key("bonk vs wif", day));
+        assert_ne!(cache_key("bonk", day), cache_key("bonk", day.succ_opt().expect("next")));
     }
 }

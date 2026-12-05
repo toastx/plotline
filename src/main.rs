@@ -46,21 +46,12 @@ async fn main() -> anyhow::Result<()> {
     let config = Config::from_env()?;
     tracing_subscriber::fmt()
         .json()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        )
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
 
     if std::env::args().nth(1).as_deref() == Some("migrate") {
-        let url = config
-            .database_url
-            .as_deref()
-            .context("DATABASE_URL is not set")?;
-        return db::apply_migrations(
-            &db::connect(url)?,
-            std::path::Path::new("supabase/migrations"),
-        )
-        .await;
+        let url = config.database_url.as_deref().context("DATABASE_URL is not set")?;
+        return db::apply_migrations(&db::connect(url)?, std::path::Path::new("supabase/migrations")).await;
     }
 
     let port = config.port;
@@ -70,11 +61,7 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!(user = %id, "AUTH_DEV_USER_ID is set: `Authorization: Bearer dev` bypasses session auth");
     }
 
-    let pool = config
-        .database_url
-        .as_deref()
-        .map(db::connect)
-        .transpose()?;
+    let pool = config.database_url.as_deref().map(db::connect).transpose()?;
     if pool.is_none() {
         tracing::warn!("DATABASE_URL is not set: routes that need the database return 503");
     }
@@ -83,12 +70,20 @@ async fn main() -> anyhow::Result<()> {
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(|req: &Request| {
-                    let req_id = req.headers().get("x-request-id").and_then(|v| v.to_str().ok()).unwrap_or_default();
+                    let req_id = req
+                        .headers()
+                        .get("x-request-id")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or_default();
                     info_span!("req", req_id, method = %req.method(), route = req.uri().path(), caller = "anon")
                 })
                 .on_request(())
                 .on_response(|res: &Response, latency: Duration, _: &Span| {
-                    info!(status = res.status().as_u16(), ms = latency.as_millis() as u64, "request");
+                    info!(
+                        status = res.status().as_u16(),
+                        ms = latency.as_millis() as u64,
+                        "request"
+                    );
                 })
                 .on_failure(|_: tower_http::classify::ServerErrorsFailureClass, _: Duration, _: &Span| {}),
         )
@@ -97,10 +92,6 @@ async fn main() -> anyhow::Result<()> {
 
     let listener = tokio::net::TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port))).await?;
     info!(port, "listening");
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await?;
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
     Ok(())
 }
