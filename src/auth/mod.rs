@@ -39,21 +39,18 @@ pub struct Jwks {
 impl Jwks {
     pub fn new(supabase_url: Option<&str>) -> anyhow::Result<Self> {
         Ok(Self {
-            http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(10))
-                .build()?,
+            http: reqwest::Client::builder().timeout(Duration::from_secs(10)).build()?,
             jwks_url: supabase_url.map(|u| format!("{u}/auth/v1/.well-known/jwks.json")),
             issuer: supabase_url.map(|u| format!("{u}/auth/v1")),
-            cache: Cache::builder()
-                .time_to_live(Duration::from_secs(3_600))
-                .build(),
+            cache: Cache::builder().time_to_live(Duration::from_secs(3_600)).build(),
         })
     }
 
     async fn key_set(&self) -> Result<Arc<JwkSet>, AppError> {
-        let url = self.jwks_url.as_deref().ok_or_else(|| {
-            AppError::UpstreamUnavailable("session auth is not configured".into())
-        })?;
+        let url = self
+            .jwks_url
+            .as_deref()
+            .ok_or_else(|| AppError::UpstreamUnavailable("session auth is not configured".into()))?;
         self.cache
             .try_get_with((), async {
                 let fetched = async {
@@ -113,11 +110,7 @@ pub fn verify(token: &str, keys: &JwkSet, issuer: Option<&str>) -> Result<String
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(AUTHORIZATION)?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
+    headers.get(AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")
 }
 
 /// Session gate: `Authorization: Bearer <Supabase access token>`. An `X-Internal-Key` on a
@@ -138,11 +131,7 @@ pub async fn session_gate(
         return Err(AppError::Unauthorized);
     };
     #[cfg(debug_assertions)]
-    let dev_user = state
-        .config
-        .auth_dev_user_id
-        .clone()
-        .filter(|_| token == "dev");
+    let dev_user = state.config.auth_dev_user_id.clone().filter(|_| token == "dev");
     #[cfg(not(debug_assertions))]
     let dev_user: Option<String> = None;
     let user = match dev_user {
@@ -208,10 +197,7 @@ mod tests {
     fn rejects_bad_tokens() {
         let ok = json!({"sub": USER, "aud": "authenticated", "exp": exp(600)});
         let cases = [
-            token(
-                "k1",
-                json!({"sub": USER, "aud": "authenticated", "exp": exp(-600)}),
-            ),
+            token("k1", json!({"sub": USER, "aud": "authenticated", "exp": exp(-600)})),
             token("k1", json!({"sub": USER, "aud": "anon", "exp": exp(600)})),
             token("k1", json!({"sub": USER, "exp": exp(600)})),
             token(
@@ -222,10 +208,7 @@ mod tests {
             "garbage".into(),
         ];
         for t in cases {
-            assert!(matches!(
-                verify(&t, &keys(), None),
-                Err(AppError::Unauthorized)
-            ));
+            assert!(matches!(verify(&t, &keys(), None), Err(AppError::Unauthorized)));
         }
         let wrong_issuer = token("k1", ok);
         assert!(verify(&wrong_issuer, &keys(), Some("https://x/auth/v1")).is_err());
@@ -233,10 +216,7 @@ mod tests {
 
     #[test]
     fn rejects_tampered_signature() {
-        let t = token(
-            "k1",
-            json!({"sub": USER, "aud": "authenticated", "exp": exp(600)}),
-        );
+        let t = token("k1", json!({"sub": USER, "aud": "authenticated", "exp": exp(600)}));
         let mut parts: Vec<&str> = t.split('.').collect();
         let forged = token(
             "k1",

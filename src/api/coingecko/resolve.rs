@@ -88,11 +88,9 @@ async fn resolve_inner(cg: &CoinGecko, q: &str) -> Result<Resolved, AppError> {
         });
     }
     let coins = cg.search(q).await?;
-    let exact = coins.iter().find(|c| {
-        [&c.symbol, &c.name, &c.id]
-            .iter()
-            .any(|f| f.eq_ignore_ascii_case(q))
-    });
+    let exact = coins
+        .iter()
+        .find(|c| [&c.symbol, &c.name, &c.id].iter().any(|f| f.eq_ignore_ascii_case(q)));
     let Some(coin) = exact else {
         return Err(AppError::TokenNotFound {
             message: format!("no token matches \"{q}\""),
@@ -134,18 +132,13 @@ mod tests {
         let cg = mock_coingecko().await;
 
         let bonk = resolve(&cg, "$bonk").await.expect("bonk");
-        assert!(
-            matches!(&bonk.series, SeriesSpec::Onchain { address, label, .. }
-            if address == "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" && label == "BONK")
-        );
+        assert!(matches!(&bonk.series, SeriesSpec::Onchain { address, label, .. }
+            if address == "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" && label == "BONK"));
         assert!(bonk.warning.is_none());
 
         let eth = resolve(&cg, "ETH").await.expect("eth");
         assert!(matches!(&eth.series, SeriesSpec::Coin { id, .. } if id == "ethereum"));
-        assert_eq!(
-            eth.warning.as_deref(),
-            Some("ETH has no Solana pool, using CEX price")
-        );
+        assert_eq!(eth.warning.as_deref(), Some("ETH has no Solana pool, using CEX price"));
 
         let mint = resolve(&cg, "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263")
             .await

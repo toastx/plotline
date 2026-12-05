@@ -68,9 +68,7 @@ pub struct Profile {
 }
 
 pub async fn profile(pool: &PgPool, user: &str) -> Result<Profile, AppError> {
-    let sql = format!(
-        "select p.wallet, {EFFECTIVE_PLAN}, p.plan_until from profiles p where p.id = $1::uuid"
-    );
+    let sql = format!("select p.wallet, {EFFECTIVE_PLAN}, p.plan_until from profiles p where p.id = $1::uuid");
     let (wallet, plan, plan_until) =
         sqlx::query_as::<_, (Option<String>, String, Option<DateTime<Utc>>)>(AssertSqlSafe(sql))
             .bind(user)
@@ -84,8 +82,7 @@ pub async fn profile(pool: &PgPool, user: &str) -> Result<Profile, AppError> {
 }
 
 pub async fn charts_today(pool: &PgPool, user: &str) -> Result<u32, AppError> {
-    let sql =
-        format!("select count(*) from charts where owner = $1::uuid and created_at >= {DAY_START}");
+    let sql = format!("select count(*) from charts where owner = $1::uuid and created_at >= {DAY_START}");
     let n: i64 = sqlx::query_scalar(AssertSqlSafe(sql))
         .bind(user)
         .fetch_one(pool)
@@ -134,12 +131,10 @@ pub async fn get_chart(pool: &PgPool, id: &str) -> Result<Option<ChartRow>, AppE
         "select c.spec, c.anchor_price::float8, coalesce({EFFECTIVE_PLAN}, 'free'), c.created_at \
          from charts c left join profiles p on p.id = c.owner where c.id = $1"
     );
-    let row = sqlx::query_as::<_, (Json<ChartSpec>, Option<f64>, String, DateTime<Utc>)>(
-        AssertSqlSafe(sql),
-    )
-    .bind(id)
-    .fetch_optional(pool)
-    .await?;
+    let row = sqlx::query_as::<_, (Json<ChartSpec>, Option<f64>, String, DateTime<Utc>)>(AssertSqlSafe(sql))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
     Ok(row.map(|(spec, anchor_price, plan, created_at)| ChartRow {
         spec: spec.0,
         anchor_price,
@@ -198,10 +193,7 @@ pub async fn list_charts(
         .last()
         .filter(|_| has_more)
         .map(|c| format!("{}_{}", c.created_at.timestamp_micros(), c.id));
-    Ok(ChartListResponse {
-        charts,
-        next_cursor,
-    })
+    Ok(ChartListResponse { charts, next_cursor })
 }
 
 pub async fn llm_cache_get(pool: &PgPool, hash: &str) -> Result<Option<Value>, AppError> {
@@ -288,16 +280,9 @@ mod tests {
 
         // Quota: limit 2, third insert is refused; other users are unaffected.
         for (i, ok) in [true, true, false].into_iter().enumerate() {
-            let inserted = insert_chart(
-                &pool,
-                &format!("id_{i}"),
-                u1,
-                Some(1.5),
-                &spec("t"),
-                Some(2),
-            )
-            .await
-            .expect("insert");
+            let inserted = insert_chart(&pool, &format!("id_{i}"), u1, Some(1.5), &spec("t"), Some(2))
+                .await
+                .expect("insert");
             assert_eq!(inserted, ok);
         }
         assert_eq!(charts_today(&pool, u1).await.expect("count"), 2);
@@ -320,24 +305,23 @@ mod tests {
 
         // Pro only while plan_until is in the future.
         sqlx::query("update profiles set plan = 'pro', plan_until = now() + interval '1 day' where id = $1::uuid")
-            .bind(u1).execute(&pool).await.expect("upgrade");
+            .bind(u1)
+            .execute(&pool)
+            .await
+            .expect("upgrade");
         assert_eq!(profile(&pool, u1).await.expect("p").plan, Plan::Pro);
-        sqlx::query(
-            "update profiles set plan_until = now() - interval '1 day' where id = $1::uuid",
-        )
-        .bind(u1)
-        .execute(&pool)
-        .await
-        .expect("expire");
+        sqlx::query("update profiles set plan_until = now() - interval '1 day' where id = $1::uuid")
+            .bind(u1)
+            .execute(&pool)
+            .await
+            .expect("expire");
         assert_eq!(profile(&pool, u1).await.expect("p").plan, Plan::Free);
 
         // Pagination: 3 charts for u1, pages of 2.
         let first = list_charts(&pool, u1, None, 2).await.expect("page 1");
         assert_eq!(first.charts.len(), 2);
         let cursor = first.next_cursor.expect("more");
-        let second = list_charts(&pool, u1, Some(&cursor), 2)
-            .await
-            .expect("page 2");
+        let second = list_charts(&pool, u1, Some(&cursor), 2).await.expect("page 2");
         assert_eq!(second.charts.len(), 1);
         assert!(second.next_cursor.is_none());
         assert_eq!(first.charts[0].variant, Variant::Hairline);

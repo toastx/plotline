@@ -36,11 +36,7 @@ impl Config {
     pub fn from_env() -> Result<Self> {
         dotenvy::dotenv().ok();
         let required = |name: &str| optional(name).with_context(|| format!("{name} is not set"));
-        let llm = match (
-            optional("LLM_BASE_URL"),
-            optional("LLM_API_KEY"),
-            optional("LLM_MODEL"),
-        ) {
+        let llm = match (optional("LLM_BASE_URL"), optional("LLM_API_KEY"), optional("LLM_MODEL")) {
             (Some(base_url), Some(key), Some(model)) => Some(LlmConfig {
                 base_url: base_url.trim_end_matches('/').to_owned(),
                 api_key: key.into(),

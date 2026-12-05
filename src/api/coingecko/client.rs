@@ -103,15 +103,10 @@ pub struct CoinGecko {
 impl CoinGecko {
     pub fn new(api_key: String) -> anyhow::Result<Self> {
         Ok(Self {
-            http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(15))
-                .build()?,
+            http: reqwest::Client::builder().timeout(Duration::from_secs(15)).build()?,
             key: api_key.into(),
             base_url: BASE_URL.into(),
-            cache: Cache::builder()
-                .max_capacity(2_000)
-                .expire_after(PerEntryTtl)
-                .build(),
+            cache: Cache::builder().max_capacity(2_000).expire_after(PerEntryTtl).build(),
         })
     }
 
@@ -123,12 +118,7 @@ impl CoinGecko {
     }
 
     /// GET `path` with `query`, cached under `path?query` for `ttl`.
-    pub async fn get(
-        &self,
-        path: &str,
-        query: &[(&str, String)],
-        ttl: Duration,
-    ) -> Result<Arc<Value>, AppError> {
+    pub async fn get(&self, path: &str, query: &[(&str, String)], ttl: Duration) -> Result<Arc<Value>, AppError> {
         let qs = query
             .iter()
             .map(|(k, v)| format!("{k}={v}"))
@@ -174,9 +164,7 @@ impl CoinGecko {
 
     /// `/search` coins, ranked by market cap.
     pub async fn search(&self, query: &str) -> Result<Vec<SearchCoin>, AppError> {
-        let body = self
-            .get("/search", &[("query", query.to_owned())], SEARCH_TTL)
-            .await?;
+        let body = self.get("/search", &[("query", query.to_owned())], SEARCH_TTL).await?;
         Ok(parse::<SearchResponse>(&body)?.coins)
     }
 
@@ -189,9 +177,7 @@ impl CoinGecko {
             ("community_data", "false".into()),
             ("developer_data", "false".into()),
         ];
-        let body = self
-            .get(&format!("/coins/{coin_id}"), &query, COIN_TTL)
-            .await?;
+        let body = self.get(&format!("/coins/{coin_id}"), &query, COIN_TTL).await?;
         Ok(parse::<CoinDetail>(&body)?
             .platforms
             .remove("solana")
@@ -242,12 +228,8 @@ impl CoinGecko {
             ("per_page", "300".into()),
             ("page", page.to_string()),
         ];
-        self.get(
-            &format!("/onchain/wallets/{wallet}/pnl"),
-            &query,
-            WALLET_TTL,
-        )
-        .await
+        self.get(&format!("/onchain/wallets/{wallet}/pnl"), &query, WALLET_TTL)
+            .await
     }
 
     /// Onchain token candles from the most liquid pool, paged back with `before_timestamp`.
@@ -419,11 +401,7 @@ pub fn parse_market_chart(body: &Value) -> Result<(Points, Points), AppError> {
         tracing::error!(error = %e, "unexpected market_chart response shape");
         AppError::UpstreamUnavailable("CoinGecko sent an unexpected response".into())
     })?;
-    let secs = |v: Vec<(f64, f64)>| {
-        v.into_iter()
-            .map(|(t, x)| ((t / 1000.0) as i64, x))
-            .collect()
-    };
+    let secs = |v: Vec<(f64, f64)>| v.into_iter().map(|(t, x)| ((t / 1000.0) as i64, x)).collect();
     Ok((secs(r.prices), secs(r.total_volumes)))
 }
 
@@ -433,11 +411,7 @@ pub fn trailing_volume(candles: &[Candle]) -> f64 {
     let Some(last) = candles.last() else {
         return 0.0;
     };
-    candles
-        .iter()
-        .filter(|c| c.0 > last.0 - 86_400)
-        .map(|c| c.5)
-        .sum()
+    candles.iter().filter(|c| c.0 > last.0 - 86_400).map(|c| c.5).sum()
 }
 
 /// Buckets price points into OHLC candles with `v = 0`: market_chart only has a rolling 24h
@@ -489,8 +463,7 @@ mod tests {
 
     #[test]
     fn parses_ohlcv_fixture() {
-        let body: Value =
-            serde_json::from_str(include_str!("../../../fixtures/ohlcv.json")).unwrap();
+        let body: Value = serde_json::from_str(include_str!("../../../fixtures/ohlcv.json")).unwrap();
         let c = parse_ohlcv(&body).unwrap();
         assert_eq!(c.len(), 2);
         assert_eq!(
@@ -509,8 +482,7 @@ mod tests {
 
     #[test]
     fn buckets_market_chart_fixture() {
-        let body: Value =
-            serde_json::from_str(include_str!("../../../fixtures/market_chart.json")).unwrap();
+        let body: Value = serde_json::from_str(include_str!("../../../fixtures/market_chart.json")).unwrap();
         let (p, v) = parse_market_chart(&body).unwrap();
         assert_eq!(p[0].0, 3_600);
         assert_eq!(v.iter().map(|x| x.0).max(), Some(21_600));

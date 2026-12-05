@@ -59,10 +59,8 @@ async fn onchain_token(Path(addr): Path<String>) -> Result<Json<Value>, StatusCo
     if addr != BONK {
         return Err(StatusCode::NOT_FOUND);
     }
-    Ok(Json(
-        json!({"data": {"id": format!("solana_{addr}"), "attributes":
-        {"address": addr, "name": "Bonk", "symbol": "Bonk", "decimals": 5}}}),
-    ))
+    Ok(Json(json!({"data": {"id": format!("solana_{addr}"), "attributes":
+        {"address": addr, "name": "Bonk", "symbol": "Bonk", "decimals": 5}}})))
 }
 
 /// 1000 candles ending at `before_timestamp`, newest first, like the real endpoint.
@@ -132,10 +130,7 @@ async fn chat(Json(body): Json<Value>) -> Result<Json<Value>, StatusCode> {
         .pointer("/messages/1/content")
         .and_then(Value::as_str)
         .unwrap_or("");
-    assert_eq!(
-        body.pointer("/response_format/json_schema/strict"),
-        Some(&json!(true))
-    );
+    assert_eq!(body.pointer("/response_format/json_schema/strict"), Some(&json!(true)));
     if user.contains("llm-down") {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -152,9 +147,7 @@ async fn chat(Json(body): Json<Value>) -> Result<Json<Value>, StatusCode> {
 
 /// Serves `app` on a random local port and returns its base URL.
 pub async fn serve(app: Router) -> String {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
     tokio::spawn(async move {
         axum::serve(
@@ -175,14 +168,8 @@ pub async fn mock_upstreams() -> String {
             .route("/coins/{id}", get(coin_detail))
             .route("/coins/{id}/market_chart/range", get(market_chart))
             .route("/onchain/networks/solana/tokens/{addr}", get(onchain_token))
-            .route(
-                "/onchain/networks/solana/tokens/{addr}/ohlcv/{tf}",
-                get(ohlcv),
-            )
-            .route(
-                "/onchain/networks/solana/wallets/{w}/trades",
-                get(wallet_trades),
-            )
+            .route("/onchain/networks/solana/tokens/{addr}/ohlcv/{tf}", get(ohlcv))
+            .route("/onchain/networks/solana/wallets/{w}/trades", get(wallet_trades))
             .route("/onchain/wallets/{w}/pnl", get(wallet_pnl))
             .route("/chat/completions", post(chat)),
     )
@@ -217,9 +204,7 @@ fn config(llm_base: Option<String>) -> Config {
 /// App state wired to the mock upstreams; optionally with the LLM and a database.
 pub async fn state_with(llm: bool, db: Option<PgPool>) -> AppState {
     let base = mock_upstreams().await;
-    let cg = CoinGecko::new("test-key".into())
-        .expect("client")
-        .with_base_url(&base);
+    let cg = CoinGecko::new("test-key".into()).expect("client").with_base_url(&base);
     AppState::new(config(llm.then_some(base)), cg, db).expect("state")
 }
 
@@ -253,9 +238,7 @@ pub async fn reset_db() -> PgPool {
         .await
         .expect("auth stub");
     let dir = std::path::Path::new("supabase/migrations");
-    crate::db::apply_migrations(&pool, dir)
-        .await
-        .expect("migrate");
+    crate::db::apply_migrations(&pool, dir).await.expect("migrate");
     crate::db::apply_migrations(&pool, dir)
         .await
         .expect("migrate is idempotent");

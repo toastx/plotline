@@ -25,10 +25,7 @@ use crate::{
     charts::builder,
     db,
     error::AppError,
-    types::{
-        AnchorSpec, Annotation, ChartSpec, PreviewRequest, PreviewResponse, Range, Theme,
-        TokenSearchResponse,
-    },
+    types::{AnchorSpec, Annotation, ChartSpec, PreviewRequest, PreviewResponse, Range, Theme, TokenSearchResponse},
 };
 
 const PREVIEWS_PER_MINUTE: u32 = 30;
@@ -69,12 +66,7 @@ impl Limiter {
 }
 
 /// Names and dates for `prompt`: cached LLM output, a fresh LLM call, or the keyword fallback.
-async fn extract(
-    state: &AppState,
-    prompt: &str,
-    now: DateTime<Utc>,
-    warnings: &mut Vec<String>,
-) -> LlmSpec {
+async fn extract(state: &AppState, prompt: &str, now: DateTime<Utc>, warnings: &mut Vec<String>) -> LlmSpec {
     let Some(llm) = &state.llm else {
         return llm::keyword_spec(prompt, now);
     };
@@ -95,8 +87,7 @@ async fn extract(
             spec
         }
         Err(_) => {
-            warnings
-                .push("The language model is unavailable, parsed the prompt by keywords".into());
+            warnings.push("The language model is unavailable, parsed the prompt by keywords".into());
             llm::keyword_spec(prompt, now)
         }
     }
@@ -110,9 +101,7 @@ pub async fn spec_from_prompt(
 ) -> Result<(ChartSpec, Vec<String>), AppError> {
     let prompt = prompt.trim();
     if prompt.is_empty() || prompt.chars().count() > MAX_PROMPT_CHARS {
-        return Err(AppError::InvalidSpec(
-            "the prompt must be 1 to 500 characters".into(),
-        ));
+        return Err(AppError::InvalidSpec("the prompt must be 1 to 500 characters".into()));
     }
     let mut warnings = Vec::new();
     let parsed = extract(state, prompt, now, &mut warnings).await;
@@ -131,28 +120,17 @@ pub async fn spec_from_prompt(
     let title = parsed
         .title
         .filter(|t| !t.trim().is_empty())
-        .unwrap_or_else(|| {
-            series
-                .iter()
-                .map(|s| s.label())
-                .collect::<Vec<_>>()
-                .join(" vs ")
-        });
+        .unwrap_or_else(|| series.iter().map(|s| s.label()).collect::<Vec<_>>().join(" vs "));
     let spec = ChartSpec {
         v: 1,
         variant: parsed.variant.unwrap_or_default(),
         title,
         series,
         range: Range {
-            from: parsed
-                .from
-                .unwrap_or(now - ChronoDuration::days(DEFAULT_RANGE_DAYS)),
+            from: parsed.from.unwrap_or(now - ChronoDuration::days(DEFAULT_RANGE_DAYS)),
             to: parsed.to,
         },
-        anchor: parsed.anchor.map(|a| AnchorSpec {
-            at: a.at,
-            kind: a.kind,
-        }),
+        anchor: parsed.anchor.map(|a| AnchorSpec { at: a.at, kind: a.kind }),
         annotations: parsed
             .annotations
             .into_iter()
@@ -184,17 +162,11 @@ pub async fn preview(
         (Some(prompt), None) => spec_from_prompt(&state, &prompt, now).await?,
         (None, Some(spec)) => (spec, Vec::new()),
         _ => {
-            return Err(AppError::InvalidSpec(
-                "send either \"prompt\" or \"spec\"".into(),
-            ));
+            return Err(AppError::InvalidSpec("send either \"prompt\" or \"spec\"".into()));
         }
     };
     let data = builder::build(&state.cg, &spec, now, None).await?;
-    Ok(Json(PreviewResponse {
-        spec,
-        data,
-        warnings,
-    }))
+    Ok(Json(PreviewResponse { spec, data, warnings }))
 }
 
 #[derive(Deserialize)]
@@ -243,9 +215,7 @@ mod tests {
         assert_eq!(warnings, ["ETH has no Solana pool, using CEX price"]);
         assert_eq!(spec.title, "BONK VS ETH");
 
-        let (d, _) = spec_from_prompt(&state, "$BONK", now)
-            .await
-            .expect("defaults");
+        let (d, _) = spec_from_prompt(&state, "$BONK", now).await.expect("defaults");
         assert_eq!(d.range.from, now - ChronoDuration::days(90));
 
         for bad in ["", "hello there", "$A $B $C $D"] {
@@ -267,16 +237,11 @@ mod tests {
             .expect("llm spec");
         assert!(warnings.is_empty());
         assert_eq!(spec.title, "Bonk since the call");
-        assert_eq!(
-            spec.anchor.as_ref().map(|a| a.at.timestamp()),
-            Some(1_791_039_600)
-        );
+        assert_eq!(spec.anchor.as_ref().map(|a| a.at.timestamp()), Some(1_791_039_600));
         assert_eq!(spec.annotations.len(), 1);
 
         // The mock answers 500 for this prompt: keywords take over and the user is told.
-        let (spec, warnings) = spec_from_prompt(&state, "$BONK llm-down", now)
-            .await
-            .expect("fallback");
+        let (spec, warnings) = spec_from_prompt(&state, "$BONK llm-down", now).await.expect("fallback");
         assert_eq!(spec.series.len(), 1);
         assert_eq!(warnings.len(), 1);
     }

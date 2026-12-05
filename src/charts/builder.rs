@@ -8,8 +8,8 @@ use crate::{
     api::coingecko::{CoinGecko, Fetched, wallet},
     error::AppError,
     types::{
-        AnchorData, AnchorSpec, Annotation, Candle, ChartData, ChartSpec, EventData, Resolution,
-        SeriesData, SeriesSpec, Stats, WalletData,
+        AnchorData, AnchorSpec, Annotation, Candle, ChartData, ChartSpec, EventData, Resolution, SeriesData,
+        SeriesSpec, Stats, WalletData,
     },
 };
 
@@ -31,11 +31,8 @@ pub async fn build(
 
     let series = try_join_all(spec.series.iter().map(|s| async move {
         match s {
-            SeriesSpec::Onchain {
-                network, address, ..
-            } => {
-                cg.onchain_candles(network, address, from, to, res, now_ts)
-                    .await
+            SeriesSpec::Onchain { network, address, .. } => {
+                cg.onchain_candles(network, address, from, to, res, now_ts).await
             }
             SeriesSpec::Coin { id, .. } => cg.coin_candles(id, from, to, res, now_ts).await,
         }
@@ -60,14 +57,8 @@ fn assemble(
     now: DateTime<Utc>,
     frozen_anchor: Option<f64>,
 ) -> Result<ChartData, AppError> {
-    let empty =
-        |s: &SeriesSpec| AppError::token_not_found(format!("no price data for {}", s.label()));
-    if let Some((s, _)) = spec
-        .series
-        .iter()
-        .zip(&fetched)
-        .find(|(_, f)| f.candles.is_empty())
-    {
+    let empty = |s: &SeriesSpec| AppError::token_not_found(format!("no price data for {}", s.label()));
+    if let Some((s, _)) = spec.series.iter().zip(&fetched).find(|(_, f)| f.candles.is_empty()) {
         return Err(empty(s));
     }
 
@@ -80,11 +71,7 @@ fn assemble(
             price: frozen_anchor.unwrap_or(a.price),
             ..a
         });
-    let stats = stats(
-        &primary.candles,
-        primary.volume_24h,
-        anchor.as_ref().map(|a| a.price),
-    );
+    let stats = stats(&primary.candles, primary.volume_24h, anchor.as_ref().map(|a| a.price));
 
     let series = spec
         .series
@@ -104,11 +91,7 @@ fn assemble(
         resolution: res,
         series,
         anchor,
-        events: events(
-            &spec.annotations,
-            spec.range.from,
-            spec.range.to.unwrap_or(now),
-        ),
+        events: events(&spec.annotations, spec.range.from, spec.range.to.unwrap_or(now)),
         wallet,
         stats,
         generated_at: now.timestamp(),
@@ -224,15 +207,7 @@ mod tests {
             candles: candles(),
             volume_24h: 7.0,
         }];
-        let d = assemble(
-            &spec,
-            f,
-            None,
-            Resolution::Hour,
-            t("1970-01-01T04:00:00Z"),
-            None,
-        )
-        .unwrap();
+        let d = assemble(&spec, f, None, Resolution::Hour, t("1970-01-01T04:00:00Z"), None).unwrap();
         assert_eq!(
             d.anchor,
             Some(AnchorData {
@@ -255,31 +230,13 @@ mod tests {
             candles: vec![],
             volume_24h: 7.0,
         }];
-        assert!(
-            assemble(
-                &spec,
-                empty,
-                None,
-                Resolution::Hour,
-                t("1970-01-01T04:00:00Z"),
-                None
-            )
-            .is_err()
-        );
+        assert!(assemble(&spec, empty, None, Resolution::Hour, t("1970-01-01T04:00:00Z"), None).is_err());
 
         let f = vec![Fetched {
             candles: candles(),
             volume_24h: 7.0,
         }];
-        let frozen = assemble(
-            &spec,
-            f,
-            None,
-            Resolution::Hour,
-            t("1970-01-01T04:00:00Z"),
-            Some(10.0),
-        )
-        .unwrap();
+        let frozen = assemble(&spec, f, None, Resolution::Hour, t("1970-01-01T04:00:00Z"), Some(10.0)).unwrap();
         assert_eq!(frozen.anchor.map(|a| a.price), Some(10.0));
         assert!((frozen.stats.since_anchor_pct.unwrap() - 50.0).abs() < 1e-9);
     }
