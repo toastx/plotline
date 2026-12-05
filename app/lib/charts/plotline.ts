@@ -1,0 +1,170 @@
+// Geometry for the "Plotline" chart style (Claude Design: PlotlineChart.dc.html). Every series is drawn as
+// % change from its first close in the visible window, placed by time. Pure, so it runs under `node --test`.
+import { fmtDay, fmtPct, fmtPctTick, fmtPrice, lowerBound, nearest, partsText, splitPrice, thin, timeTicks, type Model } from './model.ts';
+
+/** Series 1 cornflower, 2 accent ink, 3 orange (design tokens; the dash pattern tells them apart too). */
+// ponytail: fixed design palette, spec.theme.accent is ignored by this style; map it to series 1 once the accent picker offers on-palette swatches
+export const SERIES_COLORS = ['#758BFD', 'var(--accent-ink)', '#FF8600'];
+export const PAD = { l: 52, r: 12, t: 40, b: 28 };
+const DAY = 86400;
+const RANGE_SPANS: Record<string, number> = { '1D': DAY, '7D': 7 * DAY, '1M': 30 * DAY, '3M': 90 * DAY, '1Y': 365 * DAY };
+const STEPS = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
+
+export type PlotLine = {
+    label: string;
+    color: string;
+    t: number[];
+    c: number[];
+    /** % change from `c[0]`, the first close inside the window. */
+    pct: number[];
+    change: number;
+    price: { muted: string; strong: string; tail: string };
+};
+
+/** Each series cut to the window starting at `from`, rebased to its first close there (at least 2 points kept). */
+export function windowLines(m: Model, from: number): PlotLine[] {
+    return m.lines.map((l, i) => {
+        const a = Math.min(lowerBound(l.t, from), l.t.length - 2);
+        const t = l.t.slice(a), c = l.c.slice(a), base = c[0];
+        const pct = c.map(v => (v / base - 1) * 100);
+        const s = splitPrice(c[c.length - 1]);
+        const price = s.dimHead
+            ? { muted: partsText(s.head), strong: partsText(s.tail), tail: '' }
+            : { muted: '', strong: partsText(s.head), tail: partsText(s.tail) };
+        return { label: l.label, color: SERIES_COLORS[i] ?? SERIES_COLORS[2], t, c, pct, change: pct[pct.length - 1], price };
+    });
+}
+
+export type Geometry = ReturnType<typeof geometry>;
+
+/**
+ * Scales, ticks, line paths and the series-1 stems for a `W`×`H` plot spanning `from`..`to` (unix seconds).
+ * `refs` are extra % values the y range must include (e.g. the average buy line).
+ */
+export function geometry(lines: PlotLine[], from: number, to: number, W: number, H: number, refs: readonly number[] = []) {
+    let mn = 0, mx = 0;
+    for (const v of [...lines.flatMap(l => l.pct), ...refs]) { if (v < mn) mn = v; if (v > mx) mx = v; }
+    const span = mx - mn || 1;
+    const step = STEPS.find(s => span / s <= 4) ?? 20000;
+    const lo = mn - span * 0.08, hi = mx + span * 0.04;
+    const l = PAD.l, r = W - PAD.r, bottom = H - PAD.b;
+    const x = (t: number) => l + ((t - from) / (to - from || 1)) * (r - l);
+    const y = (v: number) => PAD.t + (1 - (v - lo) / (hi - lo)) * (bottom - PAD.t);
+
+    const yTicks: { top: number; label: string }[] = [];
+    for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) yTicks.push({ top: y(v), label: fmtPctTick(v) });
+    const xTicks = timeTicks(from, to, Math.max(2, Math.floor(W / 90)))
+        .map(k => ({ left: x(k.t), label: k.label }))
+        .filter(k => k.left > l + 24 && k.left < r - 24);
+
+    // ~2 points per px is plenty for the line; stems sit ~8px apart like the design
+    const path = (p: PlotLine) => thin(p.t.length, Math.ceil(W / 2)).map((j, k) => `${k ? 'L' : 'M'}${x(p.t[j]).toFixed(1)} ${y(p.pct[j]).toFixed(1)}`).join('');
+    const s1 = lines[0];
+    const stems = thin(s1.t.length, Math.max(8, Math.floor((r - l) / 8))).map(j => ({ t: s1.t[j], x: x(s1.t[j]), y: y(s1.pct[j]) }));
+
+    return { x, y, l, r, top: PAD.t - 8, bottom, zeroY: y(0), yTicks, xTicks, paths: lines.map(path), stems };
+}
+
+/** Index of the line that carries the wallet overlay (the series whose address is the wallet token). */
+export const walletLine = (m: Model) => Math.max(0, m.data.series.findIndex(s => s.address === m.spec.wallet?.token));
+/** % value of `price` on a window line. */
+export const pctOf = (l: PlotLine, price: number) => (price / l.c[0] - 1) * 100;
+
+const ANCHOR_WORD = { called: 'Shared', published: 'Published' } as const;
+const pillW = (text: string) => text.length * 6.6 + 34; // ponytail: estimated pill width, measure the DOM if labels clip
+
+export type Overlays = ReturnType<typeof overlays>;
+
+/**
+ * Everything drawn on top of the lines: the shared/published anchor with its "since" badge, annotation pins
+ * (pills that would collide fall back to the short label, then to a bare line), wallet trade markers
+ * (same-side markers closer than `gap` px merge) and the average-buy line.
+ */
+export function overlays(m: Model, lines: PlotLine[], g: Geometry, gap = 14) {
+    const s1 = lines[0], at = (l: PlotLine, t: number) => l.pct[nearest(l.t, t)];
+    const taken: [number, number][] = [];
+    const fits = (a: number, b: number) => !taken.some(([c, d]) => a < d + 6 && b > c - 6);
+
+    let anchor: { x: number; label: string; labelX: number; flip: boolean; since?: { text: string; up: boolean; x: number; y: number } } | undefined;
+    if (m.anchor && m.anchor.t >= s1.t[0]) {
+        const x = g.x(m.anchor.t), label = `${ANCHOR_WORD[m.anchor.kind]} · ${fmtDay(m.anchor.t)}`, w = pillW(label);
+        const flip = x + 8 + w > g.r, labelX = flip ? x - 8 : x + 8;
+        taken.push(flip ? [labelX - w, labelX] : [labelX, labelX + w]);
+        const pct = (s1.c[s1.c.length - 1] / m.anchor.price - 1) * 100;
+        const end = s1.t.length - 1;
+        anchor = {
+            x, label, labelX, flip,
+            since: g.x(s1.t[end]) - x > 140 ? { text: `${fmtPct(pct)} since ${ANCHOR_WORD[m.anchor.kind].toLowerCase()}`, up: pct >= 0, x: g.x(s1.t[end]), y: g.y(s1.pct[end]) } : undefined,
+        };
+    }
+
+    const events = m.events.filter(e => e.t >= s1.t[0]).map(e => {
+        const x = g.x(e.t), y = g.y(at(s1, e.t));
+        const pick = [e.label, e.short].find(t => { const w = pillW(t), c = Math.min(Math.max(x, g.l + w / 2), g.r - w / 2); return fits(c - w / 2, c + w / 2); });
+        if (pick === undefined) return { x, y };
+        const w = pillW(pick), cx = Math.min(Math.max(x, g.l + w / 2), g.r - w / 2);
+        taken.push([cx - w / 2, cx + w / 2]);
+        return { x, y, pill: { text: pick, cx } };
+    });
+
+    const wl = lines[walletLine(m)];
+    const raw: { x: number; v: number; kind: 'buy' | 'sell'; usd: number }[] = [];
+    const open: Record<'buy' | 'sell', { x0: number; n: number; i: number } | undefined> = { buy: undefined, sell: undefined };
+    for (const t of [...m.trades].sort((a, b) => a.t - b.t)) {
+        if (t.t < wl.t[0]) continue;
+        const x = g.x(t.t), v = pctOf(wl, t.price), c = open[t.kind];
+        if (c && x - c.x0 < gap) { const o = raw[c.i]; o.v = (o.v * c.n + v) / (c.n + 1); o.usd += t.usd; c.n++; }
+        else { open[t.kind] = { x0: x, n: 1, i: raw.length }; raw.push({ x, v, kind: t.kind, usd: t.usd }); }
+    }
+    const maxUsd = Math.max(1e-12, ...raw.map(r => r.usd));
+    const trades = raw.map(r => {
+        const s = 6 + 5 * Math.sqrt(r.usd / maxUsd), up = r.kind === 'buy', y = g.y(r.v) + (up ? s + 8 : -s - 8);
+        return { kind: r.kind, d: tri(r.x, y, s, up) };
+    });
+    const avg = m.wallet && m.wallet.avgBuy > 0 ? { y: g.y(pctOf(wl, m.wallet.avgBuy)), label: `Avg buy ${fmtPrice(m.wallet.avgBuy)}` } : undefined;
+
+    return { anchor, events, trades, avg };
+}
+
+/** Triangle of half-width `s` centred on (x, y): pointing up for buys, down for sells. */
+const tri = (x: number, y: number, s: number, up: boolean) => up
+    ? `M${x} ${y - s}L${x + s} ${y + s * 0.8}L${x - s} ${y + s * 0.8}Z`
+    : `M${x - s} ${y - s * 0.8}L${x + s} ${y - s * 0.8}L${x} ${y + s}Z`;
+
+/**
+ * Toolbar ranges for this data: the ones shorter than the loaded span that still hold at least 6 candles, then ALL.
+ * They are client-side windows into the loaded data, not refetches.
+ */
+export function visibleRanges(m: Model): string[] {
+    const span = m.t1 - m.t0;
+    return [...Object.keys(RANGE_SPANS).filter(k => RANGE_SPANS[k] < span && RANGE_SPANS[k] / m.dt >= 6), 'ALL'];
+}
+/** Window start (unix seconds) for a toolbar range. */
+export const rangeFrom = (m: Model, key: string) => (key === 'ALL' || !RANGE_SPANS[key] ? m.t0 : Math.max(m.t0, m.t1 - RANGE_SPANS[key]));
+
+/** Time under a pointer at plot x `px` (unix seconds), or null outside the plot. */
+export const timeAt = (g: Geometry, from: number, to: number, px: number) => (px < g.l || px > g.r ? null : from + ((px - g.l) / (g.r - g.l)) * (to - from));
+
+/** Signed percent with exactly one decimal, even above 100% (the tooltip's "+12.4%"). */
+const pct1 = (p: number) => `${p < 0 ? '−' : '+'}${Math.abs(p).toFixed(1)}%`;
+
+/** "Sun, Oct 3, 2026" in UTC. */
+export const fmtHoverDate = (t: number) => new Date(t * 1000).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+
+/** The hover state at time `t`: the nearest series-1 candle, its position and one value row per series. */
+export function hoverAt(lines: PlotLine[], g: Geometry, t: number) {
+    const i = nearest(lines[0].t, t), ht = lines[0].t[i], idx = (l: PlotLine) => nearest(l.t, ht);
+    return {
+        t: ht,
+        hx: g.x(ht),
+        hy1: g.y(lines[0].pct[i]),
+        hy2: lines[1] ? g.y(lines[1].pct[idx(lines[1])]) : undefined,
+        date: fmtHoverDate(ht),
+        rows: lines.map(l => ({ label: l.label, color: l.color, value: pct1(l.pct[idx(l)]) })),
+    };
+}
+/** Tooltip box position: right of the crosshair, flipped left near the edge; y clamped inside the plot. */
+export const tooltipPos = (hx: number, W: number, hy1: number, H: number) => ({
+    left: hx + 196 > W ? hx - 196 : hx + 12,
+    top: Math.max(36, Math.min(hy1 - 110, H - 28 - 100)),
+});

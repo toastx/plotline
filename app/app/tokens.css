@@ -1,0 +1,56 @@
+/* Plotline design-system tokens (Claude Design "plotline-design-system": tokens/colors, typography, spacing, base).
+   :root is the light theme; put data-theme="dark" on any element to switch its subtree. */
+:root {
+  --platinum: #F1F2F6; --indigo-ink: #27187E; --periwinkle: #AEB8FE; --cornflower: #758BFD; --princeton-orange: #FF8600;
+  --lav-100: #E3E6F5; --lav-50: #DFE3FE; --white: #FFFFFF;
+  --bg-canvas: #FFFFFF; --bg-tint: #F5F2FF; --surface-1: #FFFFFF; --surface-2: #E3E6F5; --surface-3: #FFFFFF;
+  --border-hairline: rgba(39, 24, 126, 0.12); --border-strong: #27187E;
+  --text-primary: #27187E; --text-secondary: #4B4284; --text-tertiary: #5B5294;
+  --accent-fill: #AEB8FE; --on-accent-fill: #27187E; --accent-secondary: #758BFD; --accent-highlight: #FF8600; --on-accent-highlight: #27187E;
+  --accent-ink: #3E4EC2; --positive: #16795C; --negative: #B82E52;
+  --accent-fill-hover: #9CA8FD; --surface-2-hover: #D7DBF0; --ticker-highlight: #DFE3FE;
+  --focus-halo: #DFE3FE; --focus-line: #3E4EC2;
+  --toast-bg: #18181C; --toast-fg: #FFFFFF; --ink-fill: #0E0E11; --on-ink-fill: #FFFFFF;
+  --chart-grid: rgba(39, 24, 126, 0.08); --chart-stroke: #758BFD; --chart-area: rgba(117, 139, 253, 0.14);
+  --overlay-scrim: rgba(60, 49, 91, 0.32);
+
+  --font-sans: var(--font-jakarta), "Plus Jakarta Sans", "Onest", system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --display-1-size: 96px; --display-1-lh: 100px; --display-1-track: -2.4px;
+  --display-2-size: 75px; --display-2-lh: 80px; --display-2-track: -1.8px;
+  --display-3-size: 59px; --display-3-lh: 64px; --display-3-track: -1.2px;
+  --lead-size: 36px; --lead-lh: 50px; --lead-track: -0.5px;
+
+  --space-xs: 8px; --space-sm: 20px; --space-md: 48px; --space-lg: 76px; --space-xl: 128px;
+  --radius-sm: 8px; --radius-md: 16px; --radius-lg: 24px; --radius-pill: 32px; --radius-full: 9999px;
+  --glow-hover: 0 0 0 4px var(--focus-halo);
+  --focus-ring: 0 0 0 1px var(--focus-line), 0 0 0 5px var(--focus-halo);
+  --dur-state: 120ms; --ease-state: ease-out; --dur-enter: 220ms; --ease-enter: cubic-bezier(0.2, 0, 0, 1);
+}
+[data-theme="dark"] {
+  --bg-canvas: #0E0E11; --bg-tint: #14131C; --surface-1: #18181C; --surface-2: #242429; --surface-3: #2C2C32;
+  --border-hairline: rgba(241, 242, 246, 0.12); --border-strong: #F1F2F6;
+  --text-primary: #F1F2F6; --text-secondary: #C6C6CE; --text-tertiary: #8E8E99;
+  --accent-ink: #AEB8FE; --positive: #4CE0B3; --negative: #FF6B8E;
+  --surface-2-hover: #2C2C32; --ticker-highlight: rgba(174, 184, 254, 0.22);
+  --focus-halo: rgba(174, 184, 254, 0.3); --focus-line: #AEB8FE;
+  --toast-bg: #F1F2F6; --toast-fg: #0E0E11; --ink-fill: #F1F2F6; --on-ink-fill: #0E0E11;
+  --chart-grid: rgba(241, 242, 246, 0.08); --chart-area: rgba(117, 139, 253, 0.18); --overlay-scrim: rgba(0, 0, 0, 0.5);
+}
+@media (max-width: 767px) {
+  :root {
+    --display-1-size: 32px; --display-1-lh: 36px; --display-1-track: -0.8px;
+    --display-2-size: 30px; --display-2-lh: 36px; --display-2-track: -0.6px;
+    --display-3-size: 28px; --display-3-lh: 34px; --display-3-track: -0.5px;
+    --lead-size: 24px; --lead-lh: 32px; --lead-track: -0.3px;
+  }
+}
+@media (prefers-reduced-motion: reduce) { :root { --dur-state: 0ms; --dur-enter: 0ms; } }
+
+body { margin: 0; background: var(--bg-canvas); color: var(--text-primary); font-family: var(--font-sans); font-size: 16px; line-height: 24px; -webkit-font-smoothing: antialiased; }
+:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+@keyframes pl-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes pl-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@keyframes pl-drift-a { from { transform: translateX(-60px); } to { transform: translateX(60px); } }
+@keyframes pl-drift-b { from { transform: translate(50px, 6px); } to { transform: translate(-50px, -6px); } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }

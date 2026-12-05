@@ -94,7 +94,8 @@ export const fmtSpan = (t0: number, t1: number) => {
     return y0 === y1 ? `${fmtDay(t0)} – ${fmtDay(t1)}, ${y1}` : `${fmtDay(t0)}, ${y0} – ${fmtDay(t1)}, ${y1}`;
 };
 export const RES_LABEL: Record<Resolution, string> = { '15m': '15-min', hour: 'hourly', '4h': '4-hour', day: 'daily' };
-export const ANCHOR_LABEL: Record<AnchorKind, string> = { called: 'Called', published: 'Published' };
+// A `called` anchor is the price remembered when the chart was shared (there is no "Call it" any more)
+export const ANCHOR_LABEL: Record<AnchorKind, string> = { called: 'Shared', published: 'Published' };
 
 const TICK_STEPS = [3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400, 2 * 86400, 7 * 86400, 14 * 86400];
 /** Calendar-aligned axis ticks: fixed hour/day steps for short spans, month steps for long ones. */

@@ -45,6 +45,7 @@ const need = () => {
 
 /** Redirects to the provider; the session is created by /auth/callback on the way back. 'x' is X's OAuth 2.0 provider. */
 export async function signInWithProvider(provider: 'x' | 'google') {
+    sessionStorage.setItem('plotline:resume', '1'); // OAuth leaves the page: the home shell reopens the builder with the saved prompt
     const { error } = await need().auth.signInWithOAuth({ provider, options: { redirectTo: `${location.origin}/auth/callback?next=/` } });
     if (error) throw error;
 }
