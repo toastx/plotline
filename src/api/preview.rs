@@ -21,7 +21,7 @@ use crate::{
         llm::{self, LlmSpec},
         routes::AppState,
     },
-    auth::User,
+    auth::{Caller, client_ip},
     charts::builder,
     db,
     error::AppError,
@@ -29,11 +29,13 @@ use crate::{
 };
 
 const PREVIEWS_PER_MINUTE: u32 = 30;
+const ANON_SEARCHES_PER_MINUTE: u32 = 60;
 const MAX_PROMPT_CHARS: usize = 500;
 const DEFAULT_RANGE_DAYS: i64 = 90;
 
-/// Fixed-window per-user counter. ponytail: in-memory, so it resets on restart and is per
-/// instance; move to Postgres/Redis if the API ever runs on more than one box.
+/// Fixed-window counter per key. Entries expire with their minute and the table is capped, so
+/// memory stays bounded even under a flood of distinct IPs. ponytail: in-memory, so it resets
+/// on restart and is per instance; move to Postgres/Redis if the API ever runs on more than one box.
 #[derive(Clone)]
 pub struct Limiter {
     windows: Cache<String, Arc<AtomicU32>>,
@@ -43,25 +45,60 @@ impl Limiter {
     pub fn new() -> Self {
         Self {
             windows: Cache::builder()
-                .max_capacity(10_000)
+                .max_capacity(50_000)
                 .time_to_live(Duration::from_secs(60))
                 .build(),
         }
     }
 
-    /// Counts one hit; errors once `user` is over the limit for the current minute.
-    pub async fn hit(&self, user: &str) -> Result<(), AppError> {
+    /// Counts one hit for `key`; `false` once it is over `limit` for the current minute.
+    pub async fn allow(&self, key: &str, limit: u32) -> bool {
         let n = self
             .windows
-            .get_with(user.to_owned(), async { Arc::new(AtomicU32::new(0)) })
+            .get_with(key.to_owned(), async { Arc::new(AtomicU32::new(0)) })
             .await
             .fetch_add(1, Ordering::Relaxed);
-        if n >= PREVIEWS_PER_MINUTE {
-            return Err(AppError::QuotaExceeded(format!(
-                "Previews are limited to {PREVIEWS_PER_MINUTE} per minute"
-            )));
+        n < limit
+    }
+}
+
+/// Which budget a call draws from.
+#[derive(Clone, Copy)]
+enum Budget {
+    Preview,
+    Search,
+}
+
+/// Applies the per-minute limit that fits the caller. Users: 30 previews, search unlimited.
+/// Anonymous: `ANON_PREVIEW_PER_MIN` previews and a separate, looser search budget per IP
+/// bucket, so typing in the token picker does not eat the preview budget but anonymous search
+/// cannot drain the CoinGecko quota either.
+async fn rate_limit(state: &AppState, caller: &Caller, budget: Budget) -> Result<(), AppError> {
+    let (key, limit, message) = match (caller, budget) {
+        (Caller::User(user), Budget::Preview) => (
+            format!("preview:{user}"),
+            PREVIEWS_PER_MINUTE,
+            format!("Previews are limited to {PREVIEWS_PER_MINUTE} per minute"),
+        ),
+        (Caller::User(_), Budget::Search) => return Ok(()),
+        (Caller::Anon(ip), Budget::Preview) => {
+            let limit = state.config.anon_preview_per_min;
+            (
+                format!("preview-ip:{}", client_ip::bucket(*ip)),
+                limit,
+                format!("Previews are limited to {limit} per minute without an account. Sign in for more"),
+            )
         }
+        (Caller::Anon(ip), Budget::Search) => (
+            format!("search-ip:{}", client_ip::bucket(*ip)),
+            ANON_SEARCHES_PER_MINUTE,
+            format!("Searches are limited to {ANON_SEARCHES_PER_MINUTE} per minute without an account"),
+        ),
+    };
+    if state.limiter.allow(&key, limit).await {
         Ok(())
+    } else {
+        Err(AppError::QuotaExceeded(message))
     }
 }
 
@@ -153,10 +190,10 @@ pub async fn spec_from_prompt(
 /// `POST /v1/charts/preview`
 pub async fn preview(
     State(state): State<AppState>,
-    Extension(User(user)): Extension<User>,
+    Extension(caller): Extension<Caller>,
     Json(req): Json<PreviewRequest>,
 ) -> Result<Json<PreviewResponse>, AppError> {
-    state.limiter.hit(&user).await?;
+    rate_limit(&state, &caller, Budget::Preview).await?;
     let now = Utc::now();
     let (spec, warnings) = match (req.prompt, req.spec) {
         (Some(prompt), None) => spec_from_prompt(&state, &prompt, now).await?,
@@ -177,8 +214,10 @@ pub struct SearchParams {
 /// `GET /v1/tokens/search?q=`
 pub async fn token_search(
     State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<TokenSearchResponse>, AppError> {
+    rate_limit(&state, &caller, Budget::Search).await?;
     Ok(Json(TokenSearchResponse {
         results: resolve::search(&state.cg, &params.q).await?,
     }))
@@ -190,13 +229,14 @@ mod tests {
     use crate::{testutil::test_state, types::TokenKind};
 
     #[tokio::test]
-    async fn limiter_blocks_the_31st_hit_per_user() {
+    async fn limiter_counts_per_key_and_limit() {
         let l = Limiter::new();
-        for _ in 0..PREVIEWS_PER_MINUTE {
-            l.hit("a").await.expect("within limit");
+        for _ in 0..3 {
+            assert!(l.allow("a", 3).await);
         }
-        assert!(matches!(l.hit("a").await, Err(AppError::QuotaExceeded(_))));
-        l.hit("b").await.expect("other user is separate");
+        assert!(!l.allow("a", 3).await);
+        assert!(l.allow("b", 3).await, "other key is separate");
+        assert!(!l.allow("zero", 0).await, "a limit of 0 blocks everyone");
     }
 
     #[tokio::test]

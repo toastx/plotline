@@ -1,6 +1,7 @@
 //! Process configuration, loaded once from the environment.
 
 use anyhow::{Context, Result};
+use axum::http::HeaderName;
 use secrecy::SecretString;
 
 /// OpenAI-compatible chat-completions endpoint (Groq, Gemini, ...).
@@ -21,6 +22,10 @@ pub struct Config {
     /// Browser origin allowed by CORS and used to build share URLs.
     pub public_web_url: String,
     pub llm: Option<LlmConfig>,
+    /// Header that carries the real client IP behind a proxy; unset means the socket address.
+    pub client_ip_header: Option<HeaderName>,
+    /// Previews per minute and IP for callers without an account.
+    pub anon_preview_per_min: u32,
     /// Debug builds only: `Authorization: Bearer dev` acts as this user.
     #[cfg(debug_assertions)]
     pub auth_dev_user_id: Option<String>,
@@ -63,6 +68,14 @@ impl Config {
                 .trim_end_matches('/')
                 .to_owned(),
             llm,
+            client_ip_header: optional("CLIENT_IP_HEADER")
+                .map(|h| HeaderName::from_bytes(h.trim().to_ascii_lowercase().as_bytes()))
+                .transpose()
+                .context("CLIENT_IP_HEADER is not a valid header name")?,
+            anon_preview_per_min: optional("ANON_PREVIEW_PER_MIN")
+                .map(|n| n.parse().context("ANON_PREVIEW_PER_MIN is not a number"))
+                .transpose()?
+                .unwrap_or(10),
             #[cfg(debug_assertions)]
             auth_dev_user_id,
             port: optional("PORT")

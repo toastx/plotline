@@ -40,6 +40,8 @@ pub struct AppState {
     pub auth: Jwks,
     pub llm: Option<Llm>,
     pub limiter: Limiter,
+    /// Random per process; keeps anonymous log tags unlinkable across restarts.
+    pub anon_salt: Arc<str>,
     pub data: Cache<String, Arc<ChartData>>,
 }
 
@@ -49,6 +51,7 @@ impl AppState {
             auth: Jwks::new(config.supabase_url.as_deref())?,
             llm: config.llm.as_ref().map(Llm::new).transpose()?,
             limiter: Limiter::new(),
+            anon_salt: nanoid::nanoid!(16).into(),
             db,
             config: Arc::new(config),
             cg,
@@ -67,7 +70,7 @@ impl AppState {
     }
 }
 
-/// `/healthz`, internal routes (no CORS) and session routes (CORS for `PUBLIC_WEB_URL` only).
+/// `/healthz`, internal routes (no CORS) and browser routes (CORS for `PUBLIC_WEB_URL` only).
 pub fn router(state: AppState) -> anyhow::Result<Router> {
     let cors = CorsLayer::new()
         .allow_origin(HeaderValue::from_str(&state.config.public_web_url)?)
@@ -79,17 +82,23 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         .route("/internal/charts/{id}/data", get(handlers::internal_chart_data))
         .route_layer(middleware::from_fn_with_state(state.clone(), internal_gate));
     // CORS sits outside the gate so preflights (which carry no token) are answered first.
-    let session = Router::new()
+    // Free without an account: a valid token is a user, no token is an anonymous visitor
+    // (rate limited per IP), a bad token is 401.
+    let open = Router::new()
         .route("/v1/charts/preview", post(preview::preview))
-        .route("/v1/charts", post(handlers::create).get(handlers::list))
         .route("/v1/tokens/search", get(preview::token_search))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::optional_session_gate,
+        ));
+    let session = Router::new()
+        .route("/v1/charts", post(handlers::create).get(handlers::list))
         .route("/v1/me", get(handlers::me))
-        .route_layer(middleware::from_fn_with_state(state.clone(), auth::session_gate))
-        .layer(cors);
+        .route_layer(middleware::from_fn_with_state(state.clone(), auth::session_gate));
     Ok(Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .merge(internal)
-        .merge(session)
+        .merge(open.merge(session).layer(cors))
         .with_state(state))
 }
 
@@ -128,7 +137,7 @@ mod tests {
     use reqwest::{Client, Method};
     use serde_json::{Value, json};
 
-    use crate::testutil::{BONK, DEV_USER, WALLET, reset_db, spawn_app, state_with, test_state};
+    use crate::testutil::{BONK, DEV_USER, WALLET, reset_db, spawn_app, state_tweaked, state_with, test_state};
 
     const DEV: &str = "Bearer dev";
     const KEY: (&str, &str) = ("x-internal-key", "internal-secret");
@@ -350,6 +359,141 @@ mod tests {
         let (s, found) = json_of(res).await;
         assert_eq!(s, 200);
         assert_eq!(found["results"][0]["address"], BONK);
+    }
+
+    fn preview_post(http: &Client, base: &str) -> reqwest::RequestBuilder {
+        http.post(format!("{base}/v1/charts/preview"))
+            .header("origin", "https://plotline.test")
+            .json(&json!({"prompt": "$BONK since Oct 3"}))
+    }
+
+    #[tokio::test]
+    async fn anonymous_preview_and_search_work_with_cors_and_are_limited_per_ip() {
+        let state = state_tweaked(|c, _| c.anon_preview_per_min = 3).await;
+        let base = spawn_app(state).await;
+        let http = Client::new();
+
+        let ok = preview_post(&http, &base).send().await.expect("anon preview");
+        assert_eq!(ok.status(), 200);
+        assert_eq!(ok.headers()["access-control-allow-origin"], "https://plotline.test");
+        let body: Value = ok.json().await.expect("json");
+        assert_eq!(body["spec"]["series"][0]["address"], BONK);
+        let search = http
+            .get(format!("{base}/v1/tokens/search?q=bonk"))
+            .send()
+            .await
+            .expect("anon search");
+        assert_eq!(search.status(), 200);
+
+        for _ in 0..2 {
+            assert_eq!(preview_post(&http, &base).send().await.expect("preview").status(), 200);
+        }
+        let limited = preview_post(&http, &base).send().await.expect("429");
+        assert_eq!(
+            limited.headers()["access-control-allow-origin"],
+            "https://plotline.test"
+        );
+        let (s, e) = json_of(limited).await;
+        assert_eq!((s, e["error"]["code"].as_str()), (429, Some("quota_exceeded")));
+        assert!(
+            e["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("without an account"))
+        );
+
+        // the anonymous limit does not touch a signed-in user, who has their own budget
+        let user = preview_post(&http, &base)
+            .header("authorization", DEV)
+            .send()
+            .await
+            .expect("user");
+        assert_eq!(user.status(), 200);
+        // search has its own anonymous budget, so previews being limited does not block it
+        let search = http
+            .get(format!("{base}/v1/tokens/search?q=bonk"))
+            .send()
+            .await
+            .expect("anon search");
+        assert_eq!(search.status(), 200);
+    }
+
+    #[tokio::test]
+    async fn invalid_credentials_are_401_not_anonymous() {
+        // a configured (empty) JWKS, so a token is verified instead of "auth not configured"
+        let state = state_tweaked(|c, base| c.supabase_url = Some(base.to_owned())).await;
+        let base = spawn_app(state).await;
+        let http = Client::new();
+        for auth in ["Bearer garbage", "Bearer ", "Basic abc", "Bearer a.b.c"] {
+            let res = preview_post(&http, &base)
+                .header("authorization", auth)
+                .send()
+                .await
+                .expect("preview");
+            assert_eq!(res.status(), 401, "{auth}");
+            assert_eq!(res.headers()["access-control-allow-origin"], "https://plotline.test");
+            let search = http
+                .get(format!("{base}/v1/tokens/search?q=bonk"))
+                .header("authorization", auth)
+                .send()
+                .await
+                .expect("search");
+            assert_eq!(search.status(), 401, "{auth}");
+        }
+        // the internal key is the wrong gate here too
+        let res = preview_post(&http, &base)
+            .header(KEY.0, KEY.1)
+            .send()
+            .await
+            .expect("preview");
+        assert_eq!(res.status(), 403);
+        // no header at all is anonymous
+        assert_eq!(preview_post(&http, &base).send().await.expect("anon").status(), 200);
+    }
+
+    #[tokio::test]
+    async fn saving_and_account_routes_stay_session_only() {
+        let (base, http) = app().await;
+        let spec = json!({"spec": {"v": 1, "title": "t", "series": [{"kind": "coin", "id": "bonk", "label": "B"}],
+            "range": {"from": "2026-10-01T00:00:00Z", "to": null}}});
+        for (m, path) in [
+            (Method::GET, "/v1/me"),
+            (Method::GET, "/v1/charts"),
+            (Method::POST, "/v1/charts"),
+        ] {
+            let res = http
+                .request(m, format!("{base}{path}"))
+                .json(&spec)
+                .send()
+                .await
+                .expect("send");
+            assert_eq!(res.status(), 401, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn forged_forwarded_for_entries_do_not_evade_the_limit() {
+        let state = state_tweaked(|c, _| {
+            c.anon_preview_per_min = 2;
+            c.client_ip_header = Some(axum::http::HeaderName::from_static("x-forwarded-for"));
+        })
+        .await;
+        let base = spawn_app(state).await;
+        let http = Client::new();
+        let send = |xff: &str| {
+            preview_post(&http, &base)
+                .header("x-forwarded-for", xff.to_owned())
+                .send()
+        };
+        // the client rotates the left side, our proxy always appends 203.0.113.7
+        for i in 0..2 {
+            assert_eq!(
+                send(&format!("10.0.0.{i}, 203.0.113.7")).await.expect("send").status(),
+                200
+            );
+        }
+        assert_eq!(send("10.0.0.99, 203.0.113.7").await.expect("send").status(), 429);
+        // a different real client (right-most) has its own budget
+        assert_eq!(send("10.0.0.1, 203.0.113.8").await.expect("send").status(), 200);
     }
 
     #[tokio::test]
