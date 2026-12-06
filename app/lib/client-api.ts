@@ -24,8 +24,10 @@ export class ApiFailure extends Error {
     readonly candidates?: TokenResult[];
     /** Present on `token_not_found`: the first unknown name as typed (minus a leading `$`). */
     readonly query?: string;
+    /** Present on `rate_limited` and `quota_exceeded`: whole seconds until the call can succeed again. */
+    readonly retryAfter?: number;
 
-    constructor(status: number, code: string, message: string, reqId?: string, candidates?: TokenResult[], query?: string) {
+    constructor(status: number, code: string, message: string, reqId?: string, candidates?: TokenResult[], query?: string, retryAfter?: number) {
         super(message);
         this.name = 'ApiFailure';
         this.status = status;
@@ -33,6 +35,7 @@ export class ApiFailure extends Error {
         this.reqId = reqId;
         this.candidates = candidates;
         this.query = query;
+        this.retryAfter = retryAfter;
     }
 }
 
@@ -62,7 +65,8 @@ async function call<T>(path: string, signal: AbortSignal | undefined, json?: unk
         if (res.status === 401 && token && anonymous) { token = null; continue; }
         const body = (await res.json().catch(() => null)) as Partial<ApiError> | null;
         const e = body?.error;
-        throw new ApiFailure(res.status, e?.code ?? 'unknown', e?.message ?? res.statusText, e?.req_id, e?.candidates, e?.query);
+        const header = Number(res.headers.get('Retry-After'));
+        throw new ApiFailure(res.status, e?.code ?? 'unknown', e?.message ?? res.statusText, e?.req_id, e?.candidates, e?.query, e?.retry_after ?? (header > 0 ? header : undefined));
     }
 }
 

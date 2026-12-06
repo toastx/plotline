@@ -1,16 +1,4 @@
-// Pure helpers for messy input: typo candidates, swapping a name inside a sentence, and the 3-token cap.
-
-const collapse = (s: string, min: number) => s.replace(new RegExp(`(.)\\1{${min - 1},}`, 'g'), '$1');
-
-/** Spellings worth searching when the API did not know `q` ("bonkkk" -> "bonk"), best first, `q` itself excluded. */
-export function typoVariants(q: string): string[] {
-    const base = q.trim().replace(/^\$/, ''), out = new Set<string>();
-    const add = (v: string) => { if (v.length >= 2 && v.toLowerCase() !== base.toLowerCase()) out.add(v); };
-    add(collapse(base, 3));
-    add(collapse(base, 2));
-    for (let n = base.length - 1; n >= 3; n--) add(base.slice(0, n));
-    return [...out];
-}
+// Pure helpers for messy input: swapping a name inside a sentence, finding its tokens, and the 3-token cap.
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Replace the first whole-word occurrence of `name` (with an optional `$`) by `replacement`, case-insensitively. */
