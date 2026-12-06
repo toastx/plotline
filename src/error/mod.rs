@@ -5,7 +5,7 @@ use axum::{
     extract::Request,
     http::{
         HeaderValue, StatusCode,
-        header::{CONTENT_LENGTH, CONTENT_TYPE},
+        header::{CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER},
     },
     middleware::Next,
     response::{IntoResponse, Response},
@@ -36,8 +36,12 @@ pub enum AppError {
         query: Option<String>,
         candidates: Vec<TokenResult>,
     },
-    #[error("{0}")]
-    QuotaExceeded(String),
+    /// A per-minute limit (previews, searches); retry in `retry_after` seconds.
+    #[error("{message}")]
+    RateLimited { message: String, retry_after: u32 },
+    /// The daily chart quota of the plan; it resets at the next UTC midnight.
+    #[error("{message}")]
+    QuotaExceeded { message: String, retry_after: u32 },
     #[error("{0}")]
     UpstreamUnavailable(String),
 }
@@ -75,7 +79,7 @@ impl AppError {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::InvalidSpec(_) => StatusCode::BAD_REQUEST,
             Self::TokenNotFound { .. } => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::QuotaExceeded(_) => StatusCode::TOO_MANY_REQUESTS,
+            Self::RateLimited { .. } | Self::QuotaExceeded { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::UpstreamUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
@@ -87,7 +91,8 @@ impl AppError {
             Self::NotFound => "not_found",
             Self::InvalidSpec(_) => "invalid_spec",
             Self::TokenNotFound { .. } => "token_not_found",
-            Self::QuotaExceeded(_) => "quota_exceeded",
+            Self::RateLimited { .. } => "rate_limited",
+            Self::QuotaExceeded { .. } => "quota_exceeded",
             Self::UpstreamUnavailable(_) => "upstream_unavailable",
         }
     }
@@ -100,6 +105,7 @@ struct ErrorInfo {
     message: String,
     query: Option<String>,
     candidates: Vec<TokenResult>,
+    retry_after: Option<u32>,
 }
 
 impl IntoResponse for AppError {
@@ -109,7 +115,12 @@ impl IntoResponse for AppError {
             Self::TokenNotFound { query, candidates, .. } => (query.clone(), candidates.clone()),
             _ => (None, Vec::new()),
         };
+        let retry_after = match &self {
+            Self::RateLimited { retry_after, .. } | Self::QuotaExceeded { retry_after, .. } => Some(*retry_after),
+            _ => None,
+        };
         res.extensions_mut().insert(ErrorInfo {
+            retry_after,
             code: self.code(),
             message: self.to_string(),
             query,
@@ -138,6 +149,7 @@ pub async fn error_envelope(req: Request, next: Next) -> Response {
             req_id: req_id.into(),
             query: info.query,
             candidates: info.candidates,
+            retry_after: info.retry_after,
         },
     };
     // Keep the headers added further in (CORS above all), or browsers hide the error body.
@@ -146,6 +158,9 @@ pub async fn error_envelope(req: Request, next: Next) -> Response {
     parts.headers.remove(CONTENT_TYPE);
     let mut out = (parts.status, Json(body)).into_response();
     out.headers_mut().extend(parts.headers);
+    if let Some(secs) = info.retry_after {
+        out.headers_mut().insert(RETRY_AFTER, HeaderValue::from(secs));
+    }
     out
 }
 

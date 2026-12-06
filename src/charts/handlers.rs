@@ -29,6 +29,16 @@ const FREE_DAILY_LIMIT: u32 = 5;
 const DEFAULT_PAGE: u32 = 20;
 const MAX_PAGE: u32 = 100;
 
+/// Seconds from `now` to the next UTC midnight, when the daily quota window resets.
+fn seconds_until_utc_midnight(now: DateTime<Utc>) -> u32 {
+    let next = (now.date_naive() + chrono::Days::new(1))
+        .and_hms_opt(0, 0, 0)
+        .map_or(now, |t| t.and_utc());
+    u32::try_from((next - now).num_seconds())
+        .unwrap_or(86_400)
+        .clamp(1, 86_400)
+}
+
 /// Daily cap of a plan; `None` means unlimited.
 fn daily_limit(plan: Plan) -> Option<u32> {
     (plan == Plan::Free).then_some(FREE_DAILY_LIMIT)
@@ -81,7 +91,10 @@ pub async fn create(
     let profile = profile_of(pool, &user).await?;
     let limit = daily_limit(profile.plan);
     let over = |used: u32| limit.is_some_and(|l| used >= l);
-    let quota_error = || AppError::QuotaExceeded(format!("Free plan: {FREE_DAILY_LIMIT} charts per day"));
+    let quota_error = || AppError::QuotaExceeded {
+        message: format!("Free plan: {FREE_DAILY_LIMIT} charts per day"),
+        retry_after: seconds_until_utc_midnight(Utc::now()),
+    };
     if over(db::charts_today(pool, &user).await?) {
         return Err(quota_error());
     }
@@ -267,5 +280,14 @@ mod tests {
         let days = (w.range.to.expect("closed range") - w.range.from).num_days();
         assert_eq!(days, 29, "one 30-day trades window");
         assert!(builtin_spec("nope", now).is_none());
+    }
+
+    #[test]
+    fn quota_resets_at_the_next_utc_midnight() {
+        let at = |s: &str| s.parse::<DateTime<Utc>>().expect("ts");
+        assert_eq!(seconds_until_utc_midnight(at("2026-12-06T23:59:59Z")), 1);
+        assert_eq!(seconds_until_utc_midnight(at("2026-12-06T12:00:00Z")), 43_200);
+        assert_eq!(seconds_until_utc_midnight(at("2026-12-06T00:00:00Z")), 86_400);
+        assert_eq!(seconds_until_utc_midnight(at("2026-12-31T23:00:00Z")), 3_600);
     }
 }

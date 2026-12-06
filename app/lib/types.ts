@@ -137,7 +137,13 @@ query?: string,
 /**
  * `token_not_found` only: near matches from the search, when there are any.
  */
-candidates?: Array<TokenResult>, };
+candidates?: Array<TokenResult>, 
+/**
+ * `rate_limited` and `quota_exceeded` only: whole seconds until the call can succeed again
+ * (the next minute window, or the next UTC midnight for the daily chart quota). The same
+ * value is sent as the `Retry-After` header.
+ */
+retry_after?: number, };
 
 /**
  * Error envelope of every route.

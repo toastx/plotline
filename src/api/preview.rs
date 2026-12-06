@@ -4,7 +4,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::{
     Extension, Json,
@@ -18,6 +18,7 @@ use serde::Deserialize;
 use crate::{
     api::{
         coingecko::resolve,
+        keywords,
         llm::{self, LlmSpec},
         routes::AppState,
     },
@@ -28,37 +29,51 @@ use crate::{
     types::{AnchorSpec, Annotation, ChartSpec, PreviewRequest, PreviewResponse, Range, Theme, TokenSearchResponse},
 };
 
+const WINDOW: Duration = Duration::from_secs(60);
 const PREVIEWS_PER_MINUTE: u32 = 30;
 const ANON_SEARCHES_PER_MINUTE: u32 = 60;
 const MAX_PROMPT_CHARS: usize = 500;
+const MAX_SERIES: usize = 3;
 const DEFAULT_RANGE_DAYS: i64 = 90;
+
+/// One counting window: when it opened and how many calls it has seen.
+struct Window {
+    opened: Instant,
+    hits: AtomicU32,
+}
 
 /// Fixed-window counter per key. Entries expire with their minute and the table is capped, so
 /// memory stays bounded even under a flood of distinct IPs. ponytail: in-memory, so it resets
 /// on restart and is per instance; move to Postgres/Redis if the API ever runs on more than one box.
 #[derive(Clone)]
 pub struct Limiter {
-    windows: Cache<String, Arc<AtomicU32>>,
+    windows: Cache<String, Arc<Window>>,
 }
 
 impl Limiter {
     pub fn new() -> Self {
         Self {
-            windows: Cache::builder()
-                .max_capacity(50_000)
-                .time_to_live(Duration::from_secs(60))
-                .build(),
+            windows: Cache::builder().max_capacity(50_000).time_to_live(WINDOW).build(),
         }
     }
 
-    /// Counts one hit for `key`; `false` once it is over `limit` for the current minute.
-    pub async fn allow(&self, key: &str, limit: u32) -> bool {
-        let n = self
+    /// Counts one hit for `key`: `Ok` while within `limit` for the current minute, otherwise
+    /// the seconds until the window resets.
+    pub async fn allow(&self, key: &str, limit: u32) -> Result<(), u32> {
+        let window = self
             .windows
-            .get_with(key.to_owned(), async { Arc::new(AtomicU32::new(0)) })
-            .await
-            .fetch_add(1, Ordering::Relaxed);
-        n < limit
+            .get_with(key.to_owned(), async {
+                Arc::new(Window {
+                    opened: Instant::now(),
+                    hits: AtomicU32::new(0),
+                })
+            })
+            .await;
+        if window.hits.fetch_add(1, Ordering::Relaxed) < limit {
+            return Ok(());
+        }
+        let left = WINDOW.saturating_sub(window.opened.elapsed()).as_secs_f64().ceil();
+        Err((left as u32).clamp(1, WINDOW.as_secs() as u32))
     }
 }
 
@@ -95,17 +110,17 @@ async fn rate_limit(state: &AppState, caller: &Caller, budget: Budget) -> Result
             format!("Searches are limited to {ANON_SEARCHES_PER_MINUTE} per minute without an account"),
         ),
     };
-    if state.limiter.allow(&key, limit).await {
-        Ok(())
-    } else {
-        Err(AppError::QuotaExceeded(message))
-    }
+    state
+        .limiter
+        .allow(&key, limit)
+        .await
+        .map_err(|retry_after| AppError::RateLimited { message, retry_after })
 }
 
 /// Names and dates for `prompt`: cached LLM output, a fresh LLM call, or the keyword fallback.
 async fn extract(state: &AppState, prompt: &str, now: DateTime<Utc>, warnings: &mut Vec<String>) -> LlmSpec {
     let Some(llm) = &state.llm else {
-        return llm::keyword_spec(prompt, now);
+        return keywords::keyword_spec(prompt, now);
     };
     let key = llm::cache_key(prompt, now.date_naive());
     if let Some(pool) = &state.db {
@@ -125,7 +140,7 @@ async fn extract(state: &AppState, prompt: &str, now: DateTime<Utc>, warnings: &
         }
         Err(_) => {
             warnings.push("The language model is unavailable, parsed the prompt by keywords".into());
-            llm::keyword_spec(prompt, now)
+            keywords::keyword_spec(prompt, now)
         }
     }
 }
@@ -142,15 +157,31 @@ pub async fn spec_from_prompt(
     }
     let mut warnings = Vec::new();
     let parsed = extract(state, prompt, now, &mut warnings).await;
-    if parsed.tokens.is_empty() || parsed.tokens.len() > 3 {
+    let is_guess = |name: &str| parsed.guesses.iter().any(|g| g.eq_ignore_ascii_case(name));
+    let named = parsed.tokens.len() - parsed.guesses.len().min(parsed.tokens.len());
+    if parsed.tokens.is_empty() || named > MAX_SERIES {
         return Err(AppError::InvalidSpec(
             "name 1 to 3 tokens, e.g. $BONK or a mint address".into(),
         ));
     }
-    let resolved = join_all(parsed.tokens.iter().map(|t| resolve::resolve(&state.cg, t)))
-        .await
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()?; // the first token (in prompt order) that fails wins
+    // Explicit names must resolve (the first one in prompt order that fails is the error);
+    // a guessed word that is not an exact ticker is silently not a token.
+    let resolved = join_all(parsed.tokens.iter().map(|t| async move {
+        if is_guess(t) {
+            resolve::resolve_guess(&state.cg, t).await
+        } else {
+            resolve::resolve(&state.cg, t).await.map(Some)
+        }
+    }))
+    .await
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()?;
+    let resolved: Vec<_> = resolved.into_iter().flatten().collect();
+    if resolved.is_empty() || resolved.len() > MAX_SERIES {
+        return Err(AppError::InvalidSpec(
+            "name 1 to 3 tokens, e.g. $BONK or a mint address".into(),
+        ));
+    }
     warnings.extend(resolved.iter().filter_map(|r| r.warning.clone()));
     let series: Vec<_> = resolved.into_iter().map(|r| r.series).collect();
 
@@ -232,11 +263,12 @@ mod tests {
     async fn limiter_counts_per_key_and_limit() {
         let l = Limiter::new();
         for _ in 0..3 {
-            assert!(l.allow("a", 3).await);
+            assert_eq!(l.allow("a", 3).await, Ok(()));
         }
-        assert!(!l.allow("a", 3).await);
-        assert!(l.allow("b", 3).await, "other key is separate");
-        assert!(!l.allow("zero", 0).await, "a limit of 0 blocks everyone");
+        let wait = l.allow("a", 3).await.expect_err("fourth hit is refused");
+        assert!((1..=60).contains(&wait), "{wait}");
+        assert_eq!(l.allow("b", 3).await, Ok(()), "other key is separate");
+        assert!(l.allow("zero", 0).await.is_err(), "a limit of 0 blocks everyone");
     }
 
     #[tokio::test]
@@ -253,7 +285,7 @@ mod tests {
         );
         assert_eq!(spec.variant, Default::default());
         assert_eq!(warnings, ["ETH has no Solana pool, using CEX price"]);
-        assert_eq!(spec.title, "BONK VS ETH");
+        assert_eq!(spec.title, "BONK vs ETH");
 
         let (d, _) = spec_from_prompt(&state, "$BONK", now).await.expect("defaults");
         assert_eq!(d.range.from, now - ChronoDuration::days(90));
@@ -266,6 +298,41 @@ mod tests {
         }
         let kind = resolve::search(&state.cg, "bonk").await.expect("s")[0].kind;
         assert_eq!(kind, TokenKind::Onchain);
+    }
+
+    #[tokio::test]
+    async fn keyword_fallback_hero_sentences() {
+        let state = test_state(false).await;
+        let now: DateTime<Utc> = "2026-12-06T10:00:00Z".parse().expect("now");
+        let day = |d: &str| format!("{d}T00:00:00Z").parse::<DateTime<Utc>>().expect("date");
+        let cases = [
+            (
+                "BONK vs WIF since October, mark the Coinbase listing",
+                vec!["BONK", "WIF"],
+                "2026-10-01",
+            ),
+            ("SOL vs ETH over the last 6 months", vec!["SOL", "ETH"], "2026-06-06"),
+            (
+                "Gold (PAXG) vs BTC over the last 2 years",
+                vec!["PAXG", "BTC"],
+                "2024-12-07",
+            ),
+            // a bare ticker needs no `$`; a shouted word that is no ticker is dropped, not an error
+            ("SOL over the last 3 months", vec!["SOL"], "2026-09-06"),
+            ("WHY is SOL up since March", vec!["SOL"], "2026-03-01"),
+        ];
+        for (prompt, labels, from) in cases {
+            let (spec, _) = spec_from_prompt(&state, prompt, now).await.expect(prompt);
+            let got: Vec<&str> = spec.series.iter().map(|s| s.label()).collect();
+            assert_eq!(got, labels, "{prompt}");
+            assert_eq!(spec.range.from, day(from), "{prompt}");
+            assert!(spec.annotations.is_empty());
+        }
+        // an explicit `$` name that does not exist is still an error; so is nothing at all
+        let err = spec_from_prompt(&state, "$ZZZNOPE since March", now).await;
+        assert!(matches!(err, Err(AppError::TokenNotFound { .. })));
+        let err = spec_from_prompt(&state, "WHY IS IT UP", now).await;
+        assert!(matches!(err, Err(AppError::InvalidSpec(_))));
     }
 
     #[tokio::test]

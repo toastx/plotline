@@ -321,7 +321,7 @@ pub fn parse<T: serde::de::DeserializeOwned>(body: &Value) -> Result<T, AppError
 }
 
 /// A `/search` coin hit.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct SearchCoin {
     pub id: String,
     pub name: String,
