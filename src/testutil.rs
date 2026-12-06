@@ -36,11 +36,11 @@ async fn search(Query(q): Q) -> Json<Value> {
             coin("bonk", "BONK", "Bonk", 160),
             coin("dogebonk", "DOBO", "DogeBonk", 2190),
         ],
-        "bonkk" => vec![
-            coin("bonk", "BONK", "Bonk", 160),
-            coin("dogebonk", "DOBO", "DogeBonk", 2190),
-        ],
         "eth" => vec![coin("ethereum", "ETH", "Ethereum", 2)],
+        "wif" => vec![coin("dogwifcoin", "WIF", "dogwifhat", 188)],
+        "btc" => vec![coin("bitcoin", "BTC", "Bitcoin", 1)],
+        "paxg" => vec![coin("pax-gold", "PAXG", "PAX Gold", 60)],
+        "sol" => vec![coin("solana", "SOL", "Solana", 7), coin("solv", "SOLV", "Solv", 677)],
         _ => vec![],
     };
     Json(json!({"coins": coins}))

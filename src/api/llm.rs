@@ -4,14 +4,13 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use secrecy::ExposeSecret;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    charts::validate::is_solana_address,
     config::LlmConfig,
     error::AppError,
     types::{AnchorKind, ThemeMode, Variant},
@@ -21,6 +20,10 @@ use crate::{
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LlmSpec {
     pub tokens: Vec<String>,
+    /// Names in `tokens` that are only guesses from the keyword fallback (a bare ALL-CAPS word):
+    /// they are dropped, not an error, when search has no exact symbol match. The LLM never sets it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guesses: Vec<String>,
     #[serde(default, deserialize_with = "lenient_opt")]
     pub from: Option<DateTime<Utc>>,
     #[serde(default, deserialize_with = "lenient_opt")]
@@ -195,132 +198,12 @@ impl Llm {
     }
 }
 
-/// Words with surrounding punctuation removed (`$` kept for tickers).
-fn clean(word: &str) -> &str {
-    word.trim_matches(|c: char| !c.is_alphanumeric() && c != '$')
-}
-
-/// Date after `since`/`from`/`on`: tries 3, 2, then 1 words (`Oct 3, 2026`, `Oct 3`,
-/// `2026-10-03`). A missing year means the latest such day that is not in the future.
-fn parse_date(words: &[&str], now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-    const WITH_YEAR: [&str; 3] = ["%B %d %Y", "%d %B %Y", "%Y-%m-%d"];
-    const NO_YEAR: [&str; 2] = ["%B %d %Y", "%d %B %Y"];
-    // "October 2026" must not parse as day 20, year 26.
-    let to_utc = |d: NaiveDate| d.and_hms_opt(0, 0, 0).filter(|_| d.year() >= 2000).map(|d| d.and_utc());
-    for n in (1..=words.len().min(3)).rev() {
-        let text = words[..n].iter().map(|w| clean(w)).collect::<Vec<_>>().join(" ");
-        if let Some(d) = WITH_YEAR.iter().find_map(|f| NaiveDate::parse_from_str(&text, f).ok()) {
-            return to_utc(d);
-        }
-        for year in [now.year(), now.year() - 1] {
-            let with = format!("{text} {year}");
-            if let Some(d) = NO_YEAR
-                .iter()
-                .find_map(|f| NaiveDate::parse_from_str(&with, f).ok())
-                .and_then(to_utc)
-                .filter(|d| *d <= now)
-            {
-                return Some(d);
-            }
-        }
-    }
-    None
-}
-
-/// Keyword fallback when the LLM is unset, down or rate limited: `$TICKER` / mint extraction,
-/// `A vs B`, `since <date>`, `dark|light`, and a style word.
-pub fn keyword_spec(prompt: &str, now: DateTime<Utc>) -> LlmSpec {
-    let words: Vec<&str> = prompt.split_whitespace().collect();
-    let mut tokens: Vec<String> = Vec::new();
-    let mut add = |t: &str| {
-        let t = t.trim_start_matches('$');
-        if !t.is_empty() && !tokens.iter().any(|x| x.eq_ignore_ascii_case(t)) {
-            tokens.push(t.to_owned());
-        }
-    };
-    for (i, w) in words.iter().enumerate() {
-        let c = clean(w);
-        let is_vs = matches!(c.to_lowercase().as_str(), "vs" | "versus");
-        if c.starts_with('$') && c.len() > 1 || is_solana_address(c) {
-            add(c);
-        } else if is_vs {
-            for n in [i.checked_sub(1), Some(i + 1)].into_iter().flatten() {
-                if let Some(n) = words
-                    .get(n)
-                    .map(|w| clean(w))
-                    .filter(|n| (2..=12).contains(&n.len()) && n.chars().all(char::is_alphanumeric))
-                {
-                    add(n);
-                }
-            }
-        }
-    }
-    let lower: Vec<String> = words.iter().map(|w| clean(w).to_lowercase()).collect();
-    let has = |k: &str| lower.iter().any(|w| w == k);
-    let from = lower
-        .iter()
-        .position(|w| matches!(w.as_str(), "since" | "from"))
-        .and_then(|i| parse_date(&words[i + 1..], now));
-    LlmSpec {
-        title: (!tokens.is_empty()).then(|| tokens.join(" vs ").to_uppercase()),
-        tokens,
-        from,
-        theme: match (has("light"), has("dark")) {
-            (true, false) => Some(ThemeMode::Light),
-            (false, true) => Some(ThemeMode::Dark),
-            _ => None,
-        },
-        variant: ["heat", "hairline", "report"]
-            .iter()
-            .find(|k| has(k))
-            .map(|k| match *k {
-                "hairline" => Variant::Hairline,
-                "report" => Variant::Report,
-                _ => Variant::Heat,
-            }),
-        ..LlmSpec::default()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn now() -> DateTime<Utc> {
         "2026-12-04T10:00:00Z".parse().expect("now")
-    }
-
-    #[test]
-    fn keyword_fallback_from_the_brief() {
-        let s = keyword_spec("$BONK vs $WIF since Oct 3, dark", now());
-        assert_eq!(s.tokens, ["BONK", "WIF"]);
-        assert_eq!(s.from, Some("2026-10-03T00:00:00Z".parse().expect("date")));
-        assert_eq!(s.theme, Some(ThemeMode::Dark));
-        assert_eq!(s.variant, None);
-        assert_eq!(s.title.as_deref(), Some("BONK VS WIF"));
-    }
-
-    #[test]
-    fn keyword_fallback_variants() {
-        let mint = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
-        let s = keyword_spec(
-            &format!("bonk vs wif and {mint}, light hairline since 2026-01-15"),
-            now(),
-        );
-        assert_eq!(s.tokens, ["bonk", "wif", mint]);
-        assert_eq!(s.from, Some("2026-01-15T00:00:00Z".parse().expect("date")));
-        assert_eq!((s.theme, s.variant), (Some(ThemeMode::Light), Some(Variant::Hairline)));
-        let none = keyword_spec("what is the weather", now());
-        assert!(none.tokens.is_empty() && none.from.is_none());
-    }
-
-    #[test]
-    fn dates_without_a_year_never_land_in_the_future() {
-        let w = |s: &str| parse_date(&s.split_whitespace().collect::<Vec<_>>(), now());
-        assert_eq!(w("Dec 25"), Some("2025-12-25T00:00:00Z".parse().expect("d")));
-        assert_eq!(w("3 October, 2025"), Some("2025-10-03T00:00:00Z".parse().expect("d")));
-        assert_eq!(w("October 3rd nonsense"), None);
-        assert_eq!(w("garbage"), None);
     }
 
     #[test]

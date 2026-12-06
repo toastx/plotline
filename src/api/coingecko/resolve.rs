@@ -1,6 +1,6 @@
 //! Token names -> chart series (ARCHITECTURE §4.1 step 3) and the token search route.
 
-use futures::future::try_join_all;
+use futures::future::{join_all, try_join_all};
 
 use crate::{
     api::coingecko::{CoinGecko, SearchCoin},
@@ -95,9 +95,24 @@ async fn resolve_inner(cg: &CoinGecko, q: &str) -> Result<Resolved, AppError> {
         return Err(AppError::TokenNotFound {
             message: format!("no token matches \"{q}\""),
             query: Some(q.to_owned()),
-            candidates: candidates(cg, &coins).await?,
+            candidates: candidates(cg, &with_typo_matches(cg, q, coins).await).await?,
         });
     };
+    resolved(cg, coin).await
+}
+
+/// Resolves a bare ALL-CAPS word that may not be a ticker at all: only an exact symbol match
+/// counts, anything else is `None` (not an error).
+pub async fn resolve_guess(cg: &CoinGecko, name: &str) -> Result<Option<Resolved>, AppError> {
+    let q = name.trim();
+    let coins = cg.search(q).await?;
+    match coins.iter().find(|c| c.symbol.eq_ignore_ascii_case(q)) {
+        Some(coin) => resolved(cg, coin).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+async fn resolved(cg: &CoinGecko, coin: &SearchCoin) -> Result<Resolved, AppError> {
     let t = to_result(cg, coin).await?;
     Ok(match t.kind {
         TokenKind::Onchain => Resolved {
@@ -112,6 +127,52 @@ async fn resolve_inner(cg: &CoinGecko, q: &str) -> Result<Resolved, AppError> {
             },
         },
     })
+}
+
+/// Cheap spelling repairs for a name that matched nothing: repeated letters collapsed
+/// (`bonkkk` -> `bonk`), then one trailing letter dropped. At most 3, at least 3 letters long
+/// (shorter ones only add noise), never the name itself.
+fn typo_variants(q: &str) -> Vec<String> {
+    let lower = q.to_lowercase();
+    let mut collapsed = String::new();
+    for c in lower.chars() {
+        if !collapsed.ends_with(c) {
+            collapsed.push(c);
+        }
+    }
+    let without_last = |s: &str| s.chars().take(s.chars().count().saturating_sub(1)).collect::<String>();
+    let mut out: Vec<String> = Vec::new();
+    for v in [collapsed.clone(), without_last(&lower), without_last(&collapsed)] {
+        if v.chars().count() >= 3 && v != lower && !out.contains(&v) {
+            out.push(v);
+        }
+    }
+    out
+}
+
+/// When the search for `q` found few coins, adds the hits of its typo variants (at most 3
+/// extra, cached searches) and deduplicates. Coins that match a variant exactly (symbol, name
+/// or id) come first, the rest follow by market-cap rank. Failed variant searches are skipped:
+/// they only improve the suggestions.
+async fn with_typo_matches(cg: &CoinGecko, q: &str, coins: Vec<SearchCoin>) -> Vec<SearchCoin> {
+    if coins.len() >= CANDIDATES {
+        return coins;
+    }
+    let variants = typo_variants(q);
+    let extra = join_all(variants.iter().map(|v| cg.search(v))).await;
+    let mut merged = coins;
+    for coin in extra.into_iter().filter_map(Result::ok).flatten() {
+        if !merged.iter().any(|c| c.id == coin.id) {
+            merged.push(coin);
+        }
+    }
+    let matches_variant = |c: &SearchCoin| {
+        variants
+            .iter()
+            .any(|v| [&c.symbol, &c.name, &c.id].iter().any(|f| f.eq_ignore_ascii_case(v)))
+    };
+    merged.sort_by_key(|c| (!matches_variant(c), c.market_cap_rank.unwrap_or(u32::MAX)));
+    merged
 }
 
 fn onchain(t: TokenResult) -> SeriesSpec {
@@ -157,6 +218,19 @@ mod tests {
         assert_eq!(cands.len(), 2);
         assert_eq!(cands[0].coingecko_id.as_deref(), Some("bonk"));
 
+        // typos: repeated letters collapse, the query is kept as typed
+        for (typo, expect) in [("bonkkk", "bonk"), ("sollll", "solana")] {
+            let Err(AppError::TokenNotFound { query, candidates, .. }) = resolve(&cg, typo).await else {
+                panic!("{typo} should not resolve to a token by itself");
+            };
+            assert_eq!(query.as_deref(), Some(typo));
+            assert_eq!(candidates[0].coingecko_id.as_deref(), Some(expect), "{typo}");
+        }
+        let Err(AppError::TokenNotFound { candidates, .. }) = resolve(&cg, "zzzzz").await else {
+            panic!("expected token_not_found");
+        };
+        assert!(candidates.is_empty());
+
         // a mint the upstream does not know names itself too
         let missing = "11111111111111111111111111111111";
         let Err(AppError::TokenNotFound { query, .. }) = resolve(&cg, missing).await else {
@@ -167,5 +241,24 @@ mod tests {
         let hits = search(&cg, "bonk").await.expect("search");
         assert_eq!(hits[0].rank, Some(160));
         assert!(search(&cg, "  ").await.expect("empty").is_empty());
+    }
+
+    #[test]
+    fn typo_variants_are_few_and_never_the_input() {
+        assert_eq!(typo_variants("bonkkk"), ["bonk", "bonkk", "bon"]);
+        assert_eq!(typo_variants("sollll"), ["sol", "solll"]);
+        assert_eq!(typo_variants("Bonkk"), ["bonk", "bon"]);
+        assert_eq!(typo_variants("abcc"), ["abc"]);
+        assert!(typo_variants("x").is_empty());
+        assert!(typo_variants("abcdefgh").len() <= 3);
+    }
+
+    #[tokio::test]
+    async fn guesses_need_an_exact_symbol() {
+        let cg = mock_coingecko().await;
+        assert!(resolve_guess(&cg, "BONK").await.expect("bonk").is_some());
+        // "Bonk" is the coin's name and "bonk" its id, but a guess only counts symbols
+        assert!(resolve_guess(&cg, "BONKK").await.expect("typo").is_none());
+        assert!(resolve_guess(&cg, "ZZZ").await.expect("unknown").is_none());
     }
 }

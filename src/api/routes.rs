@@ -7,7 +7,7 @@ use axum::{
     extract::{ConnectInfo, Request, State},
     http::{
         HeaderValue, Method,
-        header::{AUTHORIZATION, CONTENT_TYPE},
+        header::{AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER},
     },
     middleware::{self, Next},
     response::Response,
@@ -76,6 +76,7 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         .allow_origin(HeaderValue::from_str(&state.config.public_web_url)?)
         .allow_methods([Method::GET, Method::POST])
         .allow_headers([AUTHORIZATION, CONTENT_TYPE])
+        .expose_headers([RETRY_AFTER])
         .max_age(Duration::from_secs(3_600));
     let internal = Router::new()
         .route("/internal/charts/{id}", get(handlers::internal_chart))
@@ -393,8 +394,22 @@ mod tests {
             limited.headers()["access-control-allow-origin"],
             "https://plotline.test"
         );
+        // a per-minute limit: its own code, and when to come back, in the body and the header
+        let retry_header: u32 = limited.headers()["retry-after"]
+            .to_str()
+            .expect("str")
+            .parse()
+            .expect("secs");
+        assert!((1..=60).contains(&retry_header));
+        assert!(
+            limited.headers()["access-control-expose-headers"]
+                .to_str()
+                .expect("str")
+                .contains("retry-after")
+        );
         let (s, e) = json_of(limited).await;
-        assert_eq!((s, e["error"]["code"].as_str()), (429, Some("quota_exceeded")));
+        assert_eq!((s, e["error"]["code"].as_str()), (429, Some("rate_limited")));
+        assert_eq!(e["error"]["retry_after"], retry_header);
         assert!(
             e["error"]["message"]
                 .as_str()
@@ -600,8 +615,16 @@ mod tests {
             .send()
             .await
             .expect("create");
+        // the daily quota keeps its code; it resets at the next UTC midnight
+        let retry_header: u32 = over.headers()["retry-after"]
+            .to_str()
+            .expect("str")
+            .parse()
+            .expect("secs");
         let (s, over) = json_of(over).await;
         assert_eq!((s, over["error"]["code"].as_str()), (429, Some("quota_exceeded")));
+        assert!((1..=86_400).contains(&retry_header));
+        assert_eq!(over["error"]["retry_after"], retry_header);
         let (_, me) = json_of(session(Method::GET, "/v1/me").send().await.expect("me")).await;
         assert_eq!(me["usage"]["charts_today"], 5);
 

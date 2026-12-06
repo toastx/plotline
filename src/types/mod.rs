@@ -363,6 +363,12 @@ pub struct ApiErrorBody {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<TokenResult>>", optional)]
     pub candidates: Vec<TokenResult>,
+    /// `rate_limited` and `quota_exceeded` only: whole seconds until the call can succeed again
+    /// (the next minute window, or the next UTC midnight for the daily chart quota). The same
+    /// value is sent as the `Retry-After` header.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub retry_after: Option<u32>,
 }
 
 /// Error envelope of every route.
