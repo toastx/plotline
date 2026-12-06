@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { FlipFrom } from '@/components/builder/Builder';
 import { ArrowLeft, ArrowRight, BookOpen, Code, FileText, FileText as FileTextIcon, Image as ImageIcon, MapPin, MessageSquare, Send, TrendingUp, Mail } from 'lucide-react';
 import { Badge, Button, Card, type IconType } from '@/components/ui/core';
 import { XLogo } from '@/components/ui/icons';
@@ -68,7 +69,15 @@ function SectionHead({ title, line, aside }: { title: string; line: string; asid
 const badge = { position: 'absolute', display: 'flex', alignItems: 'center', gap: 6, pointerEvents: 'none', borderRadius: 9999, color: '#3C315B' } as const;
 
 /** The marketing home. Submitting a sentence hands it to the builder. */
-export default function Landing({ onSubmit }: { onSubmit: (prompt: string) => void }) {
+export default function Landing({ onSubmit, leaving = null, entering = false, frozenTop = 0 }: {
+    /** `from` is where the submitted prompt sat on screen, for the builder's glide. */
+    onSubmit: (prompt: string, from: FlipFrom, which: 'hero' | 'close') => void;
+    /** Which prompt was submitted while the page is leaving (it hides; the builder's bar takes over). */
+    leaving?: 'hero' | 'close' | null;
+    entering?: boolean;
+    /** Scroll position to freeze the page at while leaving. */
+    frozenTop?: number;
+}) {
     const account = useAccount();
     const [ghost, setGhost] = useState(0);
     const [hero, setHero] = useState('');
@@ -84,16 +93,18 @@ export default function Landing({ onSubmit }: { onSubmit: (prompt: string) => vo
         return () => { clearInterval(t); window.removeEventListener('resize', size); };
     }, []);
     const scroll = (dir: number) => gallery.current?.scrollBy({ left: dir * 360, behavior: 'smooth' });
-    const prompt = (value: string, set: (v: string) => void) => (
-        <div style={{ width: 'min(640px, 100%)', zoom: 1.25 }}>
-            <PromptInput value={value} onChange={set} onSubmit={onSubmit} tickers={TICKERS} placeholder={GHOSTS[ghost]} />
+    const heroBox = useRef<HTMLDivElement>(null), closeBox = useRef<HTMLDivElement>(null);
+    const prompt = (value: string, set: (v: string) => void, which: 'hero' | 'close', ref: typeof heroBox) => (
+        <div ref={ref} style={{ width: 'min(640px, 100%)', zoom: 1.25, visibility: leaving === which ? 'hidden' : undefined }}>
+            <PromptInput value={value} onChange={set} onSubmit={v => { const r = ref.current?.querySelector('form')?.getBoundingClientRect(); onSubmit(v, r ? { left: r.left, top: r.top, width: r.width, height: r.height } : { left: 0, top: 0, width: 720, height: 56 }, which); }} tickers={TICKERS} placeholder={GHOSTS[ghost]} />
         </div>
     );
 
     return (
-        <div style={{ background: '#FFFFFF', color: 'var(--text-primary)', minHeight: '100vh' }}>
+        <div className="lnd" data-leaving={leaving ? true : undefined} data-entering={entering ? true : undefined}
+            style={{ background: '#FFFFFF', color: 'var(--text-primary)', minHeight: '100vh', ...(leaving ? { position: 'fixed', left: 0, right: 0, top: -frozenTop, zIndex: 20 } : null) }}>
             <section style={{ position: 'relative', minHeight: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--bg-tint)' }}>
-                <HeroBackground variant="ribbons" />
+                <div className="lnd-bg"><HeroBackground variant="ribbons" /></div>
                 {roomy && (
                     <>
                         <div style={{ ...badge, left: '4%', top: 'max(14%, 104px)', height: 32, padding: '0 14px', background: '#FFFFFF', border: '1px solid rgba(39,24,126,.12)', font: '500 13px/16px var(--font-sans)', color: 'var(--positive)' }}><TrendingUp size={14} />+227% since shared</div>
@@ -102,14 +113,14 @@ export default function Landing({ onSubmit }: { onSubmit: (prompt: string) => vo
                         <div style={{ ...badge, left: '8%', bottom: '7%', height: 26, padding: '0 10px', background: '#E2DFFE', font: '500 12px/16px var(--font-sans)', opacity: 0.75 }}><FileText size={12} />Published · Nov 14</div>
                     </>
                 )}
-                <SiteHeader account={account} />
+                <SiteHeader account={account} padX={80} maxWidth={1520} />
                 <div style={{ position: 'relative', zIndex: 2, flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 56, padding: '0 24px 96px' }}>
-                    <h1 style={{ margin: 0, maxWidth: 980, textAlign: 'center', font: '400 var(--display-1-size)/var(--display-1-lh) var(--font-sans)', letterSpacing: 'var(--display-1-track)', textWrap: 'balance' }}>One sentence. Live crypto charts.</h1>
-                    {prompt(hero, setHero)}
+                    <h1 className="lnd-fade" style={{ margin: 0, maxWidth: 980, textAlign: 'center', font: '400 var(--display-1-size)/var(--display-1-lh) var(--font-sans)', letterSpacing: 'var(--display-1-track)', textWrap: 'balance' }}>One sentence. Live crypto charts.</h1>
+                    {prompt(hero, setHero, 'hero', heroBox)}
                 </div>
             </section>
 
-            <div style={{ maxWidth: 1280, margin: '0 auto', padding: '128px 24px', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 128 }}>
+            <div className="lnd-fade" style={{ maxWidth: 1280, margin: '0 auto', padding: '128px 24px', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 128 }}>
                 <section style={{ display: 'flex', flexDirection: 'column', gap: 48 }}>
                     <SectionHead title="For writers." line="Charts that stay live in whatever you publish with." />
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 24 }}>
@@ -180,7 +191,7 @@ export default function Landing({ onSubmit }: { onSubmit: (prompt: string) => vo
 
                 <section style={{ borderRadius: 24, background: 'var(--bg-tint)', padding: '128px 24px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 48 }}>
                     <h2 style={{ ...h2, textAlign: 'center', textWrap: 'balance' }}>Your chart is one sentence away.</h2>
-                    {prompt(close, setClose)}
+                    {prompt(close, setClose, 'close', closeBox)}
                 </section>
             </div>
             <footer style={{ textAlign: 'center', padding: '0 24px 48px', font: '400 12px/16px var(--font-mono)', color: 'var(--text-tertiary)' }}>Prices by CoinGecko</footer>

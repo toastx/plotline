@@ -26,6 +26,8 @@ export type PlotlineChartProps = {
     hoverT?: number;
     /** Text for the hint pill next to the static hover point, e.g. "Hover to inspect". */
     hoverHint?: string;
+    /** Play the arrival: the first series draws left to right, the rest fades in behind it, the readouts settle. */
+    animateIn?: boolean;
     /** Range segmented control (client-side window into the loaded data) + download button. Default true. */
     showToolbar?: boolean;
     /** Chart id: enables the download button (the PNG card from /api/render). */
@@ -38,7 +40,7 @@ export type PlotlineChartProps = {
 };
 
 export default function PlotlineChart({
-    spec, data, wordmark = false, tag, plotHeight = 360, subtitle: subtitleProp, showTitle = true, onPlotClick, fill = false, hoverT, hoverHint, showToolbar = true, chartId,
+    spec, data, wordmark = false, tag, plotHeight = 360, subtitle: subtitleProp, showTitle = true, onPlotClick, fill = false, hoverT, hoverHint, animateIn = false, showToolbar = true, chartId,
     showReadouts = true, showFooter = true, transparent = false, borderless = false,
 }: PlotlineChartProps) {
     const plotRef = useRef<HTMLDivElement>(null);
@@ -96,7 +98,7 @@ export default function PlotlineChart({
                 )}
             </div>
 
-            {showReadouts && <div className="pl-readouts">
+            {showReadouts && <div className={`pl-readouts${animateIn ? ' pl-settle' : ''}`}>
                 {lines.map(l => (
                     <div key={l.label} className="pl-readout">
                         <span className="pl-sym"><span className="pl-dot" style={{ background: l.color }} />{l.label}</span>
@@ -124,34 +126,39 @@ export default function PlotlineChart({
                 onClick={onPlotClick ? () => hoverTime !== null && onPlotClick(hoverTime) : undefined}>
                 <svg width={W} height={H} aria-hidden>
                     <line x1={g.l} x2={g.r} y1={g.zeroY} y2={g.zeroY} stroke="var(--text-tertiary)" strokeOpacity={0.35} strokeDasharray="2 4" />
-                    {g.stems.map(s => <line key={s.t} x1={s.x} x2={s.x} y1={s.y} y2={g.bottom} stroke={lines[0].color} strokeOpacity={h ? (s.t >= h.t ? 0.38 : 0.16) : 0.3} />)}
-                    {o.anchor && <line x1={o.anchor.x} x2={o.anchor.x} y1={g.top} y2={g.bottom} stroke="#FF8600" strokeWidth={1.5} strokeDasharray="4 4" />}
-                    {o.events.map(e => <line key={e.x} x1={e.x} x2={e.x} y1={28} y2={e.y} stroke="var(--text-tertiary)" strokeOpacity={0.6} strokeDasharray="1 3" />)}
-                    {o.avg && <line x1={g.l} x2={g.r} y1={o.avg.y} y2={o.avg.y} stroke="var(--positive)" strokeOpacity={0.8} strokeDasharray="6 4" />}
+                    <g className={animateIn ? 'pl-in-2' : undefined}>
+                        {g.stems.map(s => <line key={s.t} x1={s.x} x2={s.x} y1={s.y} y2={g.bottom} stroke={lines[0].color} strokeOpacity={h ? (s.t >= h.t ? 0.38 : 0.16) : 0.3} />)}
+                    </g>
+                    <g className={animateIn ? 'pl-in-3' : undefined}>
+                        {o.anchor && <line x1={o.anchor.x} x2={o.anchor.x} y1={g.top} y2={g.bottom} stroke="#FF8600" strokeWidth={1.5} strokeDasharray="4 4" />}
+                        {o.events.map(e => <line key={e.x} x1={e.x} x2={e.x} y1={28} y2={e.y} stroke="var(--text-tertiary)" strokeOpacity={0.6} strokeDasharray="1 3" />)}
+                        {o.avg && <line x1={g.l} x2={g.r} y1={o.avg.y} y2={o.avg.y} stroke="var(--positive)" strokeOpacity={0.8} strokeDasharray="6 4" />}
+                    </g>
                     {/* drawn back to front so series 1 sits on top */}
                     {[...lines.keys()].reverse().map(i => (
                         <path key={lines[i].label} d={g.paths[i]} fill="none" stroke={lines[i].color} strokeWidth={i ? 1.5 : 2}
-                            strokeDasharray={dashes[i]} strokeLinejoin="round" strokeLinecap="round" />
+                            strokeDasharray={animateIn && !i ? undefined : dashes[i]} strokeLinejoin="round" strokeLinecap="round"
+                            pathLength={animateIn && !i ? 1 : undefined} className={animateIn ? (i ? 'pl-in-1' : 'pl-draw') : undefined} />
                     ))}
                     {h && <line x1={h.hx} x2={h.hx} y1={g.top} y2={g.bottom} stroke={lines[0].color} strokeWidth={1.5} />}
                     {h && h.hy2 !== undefined && <circle cx={h.hx} cy={h.hy2} r={3.5} fill={lines[1].color} />}
                     {h && <circle cx={h.hx} cy={h.hy1} r={5.5} fill="var(--bg-canvas)" stroke={lines[0].color} strokeWidth={2} />}
-                    {o.trades.map(t => <path key={t.d} d={t.d} fill={t.kind === 'buy' ? 'var(--positive)' : 'var(--negative)'} stroke="var(--bg-canvas)" strokeWidth={1.5} strokeLinejoin="round" />)}
+                    {o.trades.map(t => <path key={t.d} className={animateIn ? 'pl-in-3' : undefined} d={t.d} fill={t.kind === 'buy' ? 'var(--positive)' : 'var(--negative)'} stroke="var(--bg-canvas)" strokeWidth={1.5} strokeLinejoin="round" />)}
                 </svg>
                 {g.yTicks.map(k => <span key={k.label} className="pl-tick" style={{ left: 0, top: k.top, transform: 'translateY(-50%)' }}>{k.label}</span>)}
                 {g.xTicks.map(k => <span key={k.left} className="pl-tick" style={{ left: k.left, bottom: 0, transform: 'translateX(-50%)' }}>{k.label}</span>)}
                 {o.events.map(e => e.pill && (
-                    <span key={e.x} className="pl-pill" style={{ left: e.pill.cx, top: 4, transform: 'translateX(-50%)' }}>
+                    <span key={e.x} className={`pl-pill${animateIn ? ' pl-in-3' : ''}`} style={{ left: e.pill.cx, top: 4, transform: 'translateX(-50%)' }}>
                         <span className="pl-dot" style={{ width: 6, height: 6, background: '#AEB8FE' }} />{e.pill.text}
                     </span>
                 ))}
                 {o.anchor && (
-                    <span className="pl-pill pl-pill-anchor" style={{ left: o.anchor.labelX, top: 4, transform: o.anchor.flip ? 'translateX(-100%)' : undefined }}>
+                    <span className={`pl-pill pl-pill-anchor${animateIn ? ' pl-in-3' : ''}`} style={{ left: o.anchor.labelX, top: 4, transform: o.anchor.flip ? 'translateX(-100%)' : undefined }}>
                         <MapPin size={12} />{o.anchor.label}
                     </span>
                 )}
                 {o.anchor?.since && (
-                    <span className="pl-pill pl-pill-since" style={{
+                    <span className={`pl-pill pl-pill-since${animateIn ? ' pl-in-3' : ''}`} style={{
                         left: o.anchor.since.x, top: o.anchor.since.y, transform: 'translate(calc(-100% - 10px), -130%)',
                         background: o.anchor.since.up ? 'var(--positive)' : 'var(--negative)',
                     }}>
