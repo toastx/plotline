@@ -10,7 +10,7 @@ import { Popover, TokenSearch, useDismiss, type TokenOption } from '@/components
 import { fmtDay } from '@/lib/charts/model';
 import { ApiFailure, isAbort, searchTokens } from '@/lib/client-api';
 import {
-    BASE58, MAX_ANNOTATIONS, MAX_SERIES, MAX_TEXT, daysAgo, fitRange, midpoint, rangeLabel, sameSeries, seriesFrom, seriesKey, without,
+    BASE58, MAX_ANNOTATIONS, MAX_SERIES, MAX_TEXT, daysAgo, fitRange, midpoint, rangeLabel, sameSeries, describeToken, seriesFrom, seriesKey, without,
 } from '@/lib/spec-edit';
 
 export type Edit = (fn: (s: ChartSpec) => ChartSpec) => void;
@@ -38,7 +38,7 @@ function TokenMenu({ selected, onPick }: { selected: SeriesSpec[]; onPick: (s: S
     }, [q]);
     const tokens: (TokenOption & { s: SeriesSpec })[] = (results ?? []).flatMap(r => {
         const s = seriesFrom(r);
-        return s ? [{ key: seriesKey(s), symbol: r.label, name: r.name, mint: r.address, badge: r.kind === 'coin' ? 'CEX' : undefined, s }] : [];
+        return s ? [{ key: seriesKey(s), symbol: r.label, name: r.name, mint: r.address, badge: describeToken(r) || undefined, s }] : [];
     });
     return <TokenSearch query={q} onQuery={setQ} tokens={tokens} selected={selected.map(seriesKey)} max={MAX_SERIES} status={status} onSelect={t => onPick((t as (typeof tokens)[number]).s)} />;
 }

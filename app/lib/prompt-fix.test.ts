@@ -1,14 +1,7 @@
 // Run with `npm test`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { limitTokens, replaceName, tokensIn, typoVariants } from './prompt-fix.ts';
-
-test('typo variants collapse repeated letters first', () => {
-    assert.equal(typoVariants('bonkkk')[0], 'bonk');
-    assert.equal(typoVariants('sollll')[0], 'sol');
-    assert.equal(typoVariants('$wiff')[0], 'wif');
-    assert.ok(!typoVariants('bonk').includes('bonk'));
-});
+import { limitTokens, replaceName, tokensIn } from './prompt-fix.ts';
 
 test('replaceName swaps one whole word, with or without a $', () => {
     assert.equal(replaceName('$bonkkk vs sollll since Oct 3', 'bonkkk', 'bonk'), 'bonk vs sollll since Oct 3');

@@ -13,6 +13,8 @@ export function seriesFrom(t: TokenResult): SeriesSpec | undefined {
     if (t.kind === 'coin' && t.coingecko_id) return { kind: 'coin', id: t.coingecko_id, label: t.label };
     return undefined;
 }
+/** What tells apart tokens that share a label: the network (CEX for coins) and the CoinGecko rank, e.g. "solana #167". */
+export const describeToken = (t: TokenResult) => [t.kind === 'coin' ? 'CEX' : t.network, t.rank ? `#${t.rank}` : undefined].filter(Boolean).join(' ');
 export const seriesKey = (s: SeriesSpec) => (s.kind === 'onchain' ? s.address : s.id);
 export const sameSeries = (a: SeriesSpec, b: SeriesSpec) => a.kind === b.kind && seriesKey(a) === seriesKey(b);
 

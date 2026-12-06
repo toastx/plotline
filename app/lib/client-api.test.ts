@@ -49,3 +49,10 @@ test('a 401 on a sent token is retried once without it for preview, but not for 
     await assert.rejects(createChart({ spec: {} as never, call: true }), (e: InstanceType<typeof ApiFailure>) => e.status === 401);
     assert.equal(seen.length, 1);
 });
+
+test('rate_limited and quota_exceeded carry retry_after, from the body or else the Retry-After header', async () => {
+    respond(429, { error: { code: 'rate_limited', message: 'slow down', retry_after: 17 } });
+    await assert.rejects(previewChart({ prompt: 'x' }), (e: InstanceType<typeof ApiFailure>) => e.code === 'rate_limited' && e.retryAfter === 17);
+    globalThis.fetch = (async () => new Response('{"error":{"code":"quota_exceeded","message":"daily"}}', { status: 429, headers: { 'Retry-After': '3600' } })) as typeof fetch;
+    await assert.rejects(createChart({ spec: {} as never, call: true }), (e: InstanceType<typeof ApiFailure>) => e.code === 'quota_exceeded' && e.retryAfter === 3600);
+});

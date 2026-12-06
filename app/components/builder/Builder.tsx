@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Clock, Info, Share2 } from 'lucide-react';
-import type { ChartData, ChartSpec, PreviewRequest, PreviewResponse, TokenResult } from '@plotline/types';
+import type { ChartData, ChartSpec, PreviewResponse, SeriesSpec } from '@plotline/types';
 import PlotlineChart from '@/components/charts/PlotlineChart';
 import SiteHeader from '@/components/site/SiteHeader';
 import { Button, Chip, TokenLogo } from '@/components/ui/core';
@@ -11,9 +11,9 @@ import { SignInPopover, useDismiss } from '@/components/ui/overlays';
 import { CountdownRing } from '@/components/ui/share';
 import { useAccount, useSignIn } from '@/lib/account';
 import { LOGIN_CONFIGURED } from '@/lib/auth';
-import { ApiFailure, createChart, isAbort, previewChart, searchTokens } from '@/lib/client-api';
-import { limitTokens, replaceName, tokensIn, typoVariants } from '@/lib/prompt-fix';
-import { MAX_SERIES, dataKey, fitRange, iso, requestSpec, seriesFrom } from '@/lib/spec-edit';
+import { ApiFailure, createChart, isAbort, previewChart } from '@/lib/client-api';
+import { limitTokens, replaceName, tokensIn } from '@/lib/prompt-fix';
+import { MAX_SERIES, dataKey, describeToken, fitRange, iso, requestSpec, seriesFrom } from '@/lib/spec-edit';
 import { ChartSkeleton, StageError, StageNote, UnavailableNotice } from './ChartStage';
 import ShareSheet, { type Shared } from './ShareSheet';
 import SpecChips, { type Edit, type OpenKey } from './SpecChips';
@@ -23,7 +23,6 @@ const DEBOUNCE_MS = 500;
 const MIN_SKELETON_MS = 400;
 const FINISH_MS = 360;
 const ARRIVE_MS = 1500; // how long the arrival animation classes stay on the chart
-const RATE_WAIT_S = 15;            // the API sends no retry hint for the preview limit; wait a fixed breath
 const RETRY_STEPS_S = [8, 16, 30]; // self-retry while prices are down
 
 const TITLES: Record<string, string> = {
@@ -34,30 +33,31 @@ const TITLES: Record<string, string> = {
     payment_required: 'Payment required',
 };
 
-/** A name the API did not know, with the tokens we offer instead. `chosen` is the one currently charted. */
-type Fix = { from: string; options: { label: string; name: string; exact: string }[]; chosen: number };
+/** A name the API did not know, with its candidates. `chosen` is the one currently charted; `at` is the name's position among the sentence's tokens. */
+type Fix = { from: string; at: number; options: { label: string; name: string; detail: string; series: SeriesSpec }[]; chosen: number };
 
 const toFailure = (e: unknown) => (e instanceof ApiFailure ? e : new ApiFailure(0, 'unknown', e instanceof Error ? e.message : String(e)));
-const exactOf = (r: TokenResult) => { const s = seriesFrom(r); return s ? (s.kind === 'onchain' ? s.address : s.id) : undefined; };
-const untilUtcMidnight = () => {
-    const now = new Date(), next = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
-    const m = Math.max(0, Math.round((next - now.getTime()) / 60000));
-    return `${Math.floor(m / 60)}h ${m % 60}m`;
-};
+const secsToUtcMidnight = () => { const now = new Date(); return (Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) - now.getTime()) / 1000; };
+const hoursMinutes = (secs: number) => { const m = Math.max(1, Math.ceil(secs / 60)); return `${Math.floor(m / 60)}h ${m % 60}m`; };
 const sinceDay = (days: number) => { const d = new Date(Date.now() - days * 864e5); return d.toLocaleString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }); };
-// The keyword fallback in the API needs a $ for a single token, so the starters are written in a form it parses
+// The keyword fallback in the API needs a $ for a single lowercase token, so the starters are written in a form it parses
 const STARTER = '$SOL last 90 days';
 const SUGGESTIONS = () => [`SOL vs ETH since ${sinceDay(120)}`, `$JUP since ${sinceDay(30)}`, `BONK vs WIF since ${sinceDay(60)}`];
 
-/** Candidate tokens for a name the API rejected: its own candidates, else a search of the likely intended spellings. */
-async function optionsFor(f: ApiFailure, signal: AbortSignal): Promise<Fix['options']> {
-    const toOptions = (rs: TokenResult[]) => rs.flatMap(r => { const exact = exactOf(r); return exact ? [{ label: r.label, name: r.name, exact }] : []; }).slice(0, 4);
-    if (f.candidates?.length) { const o = toOptions(f.candidates); if (o.length) return o; }
-    for (const v of typoVariants(f.query ?? '').slice(0, 4)) {
-        const o = toOptions(await searchTokens(v, signal));
-        if (o.length) return o;
-    }
-    return [];
+/** The API's candidates for a rejected name, best first. Several can share a label, so each keeps its name, network and rank. */
+const optionsFor = (f: ApiFailure): Fix['options'] =>
+    (f.candidates ?? []).flatMap(r => { const series = seriesFrom(r); return series ? [{ label: r.label, name: r.name, detail: describeToken(r), series }] : []; });
+
+/** What stands for a chosen candidate inside the sentence: its mint when it has one, else its label (coins are swapped in afterwards). */
+const nameFor = (o: Fix['options'][number]) => (o.series.kind === 'onchain' ? o.series.address : o.label);
+
+/** Two coins can share a label, and a coin has no name the sentence parser accepts, so chosen coins are swapped into the parsed spec. */
+async function withChosenCoins(r: PreviewResponse, fixes: Fix[], signal: AbortSignal): Promise<PreviewResponse> {
+    const swaps = fixes.filter(f => f.options[f.chosen].series.kind === 'coin' && r.spec.series[f.at]);
+    if (!swaps.length) return r;
+    const series = [...r.spec.series];
+    for (const f of swaps) series[f.at] = f.options[f.chosen].series;
+    return previewChart({ spec: requestSpec({ ...r.spec, series }) }, signal);
 }
 
 /** Where the home prompt was, so the builder's prompt bar can glide up from it. */
@@ -80,6 +80,8 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
     const [maxNote, setMaxNote] = useState(false);
     const [waitUntil, setWaitUntil] = useState(0);
     const [wait, setWait] = useState(0);
+    const [waitTotal, setWaitTotal] = useState(1);   // seconds the API asked us to wait (rate_limited)
+    const [dailyUntil, setDailyUntil] = useState(0); // when the daily chart quota frees up, from the API (quota_exceeded)
     const [down, setDown] = useState<{ attempt: number; at: number } | null>(null);
     const [retryIn, setRetryIn] = useState(0);
     const [daily, setDaily] = useState(false);
@@ -157,7 +159,15 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
         setThinking(false);
         setArrived(false);
         if (f.code === 'unauthorized') setSignInOpen(true);
-        if (f.code === 'quota_exceeded') { setWaitUntil(Date.now() + RATE_WAIT_S * 1000); setError(null); return; }
+        if (f.code === 'rate_limited') {
+            // Per-minute preview limit: count down the API's own retry_after, then run the same request again
+            const secs = f.retryAfter ?? 1;
+            lastRun.current = retry;
+            setWaitTotal(secs);
+            setWaitUntil(Date.now() + secs * 1000);
+            setError(null);
+            return;
+        }
         if (f.code === 'upstream_unavailable' || f.code === 'network') {
             setDown(d => ({ attempt: d ? d.attempt + 1 : 0, at: Date.now() }));
             lastRun.current = retry;
@@ -192,12 +202,13 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
         setOverflow(extras);
         setMaxNote(extras.length > 0);
         lastRun.current = () => runPrompt(sentence, redo);
-        let current = redo ? redo.reduce((p, f) => replaceName(p, f.from, f.options[f.chosen].label), limited) : limited;
+        const nameOf = (f: Fix) => nameFor(f.options[f.chosen]);
+        let current = redo ? redo.reduce((p, f) => replaceName(p, f.from, nameOf(f)), limited) : limited;
         const found: Fix[] = redo ?? [];
         try {
             for (let attempt = 0; attempt < 4; attempt++) {
                 try {
-                    const r = await previewChart({ prompt: current }, ac.signal);
+                    const r = await withChosenCoins(await previewChart({ prompt: current }, ac.signal), found, ac.signal);
                     setFixes(found);
                     succeed(r, true);
                     return;
@@ -205,8 +216,10 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
                     if (isAbort(e)) return;
                     const f = toFailure(e);
                     if (f.code === 'token_not_found' && f.query && !redo) {
-                        const options = await optionsFor(f, ac.signal);
-                        if (options.length) { found.push({ from: f.query, options, chosen: 0 }); current = replaceName(current, f.query, options[0].label); continue; }
+                        // The API's best candidate is charted right away; the others are offered as "Did you mean"
+                        const options = optionsFor(f);
+                        const at = tokensIn(current).findIndex(t => t.text.replace(/^\$/, '').toLowerCase() === f.query?.toLowerCase());
+                        if (options.length && at >= 0) { const fix = { from: f.query, at, options, chosen: 0 }; found.push(fix); current = replaceName(current, f.query, nameOf(fix)); continue; }
                     }
                     if (f.code === 'invalid_spec' && tokensIn(sentence).length === 0 && !redo) {
                         // Nothing chartable in the sentence: show a starter chart instead of an error
@@ -257,7 +270,7 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
     // ---------- timers ----------
     useEffect(() => {
         if (waitUntil <= Date.now()) { setWait(0); return; }
-        const tick = () => { const s = Math.ceil((waitUntil - Date.now()) / 1000); setWait(Math.max(0, s)); if (s <= 0) clearInterval(id); };
+        const tick = () => { const s = Math.ceil((waitUntil - Date.now()) / 1000); setWait(Math.max(0, s)); if (s <= 0) { clearInterval(id); lastRun.current?.(); } };
         const id = setInterval(tick, 500);
         tick();
         return () => clearInterval(id);
@@ -311,7 +324,7 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
             refreshMe();
         } catch (e) {
             const f = toFailure(e);
-            if (f.code === 'quota_exceeded') { setDaily(true); setShareOpen(false); refreshMe(); }
+            if (f.code === 'quota_exceeded') { setDaily(true); setDailyUntil(f.retryAfter ? Date.now() + f.retryAfter * 1000 : 0); setShareOpen(false); refreshMe(); }
             else if (f.code === 'unauthorized') { setShareOpen(false); setSignInOpen(true); }
             else setShareError(f.message);
         } finally {
@@ -366,7 +379,7 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
                                 {fixes.map((f, fi) => f.options.length > 1 && (
                                     <span key={f.from} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
                                         <span className="ui-mono" style={{ color: 'var(--text-tertiary)' }}>Did you mean</span>
-                                        {f.options.map((o, oi) => <Chip key={o.exact} logo={<TokenLogo symbol={o.label} size={24} />} label={o.label} active={oi === f.chosen} onClick={() => choose(fi, oi)} title={o.name} />)}
+                                        {f.options.map((o, oi) => <Chip key={`${o.label}-${o.name}`} logo={<TokenLogo symbol={o.label} size={24} />} label={`${o.name}${o.detail ? ` · ${o.detail}` : ''}`} active={oi === f.chosen} onClick={() => choose(fi, oi)} title={`${o.label} · ${o.name}`} />)}
                                     </span>
                                 ))}
                             </div>
@@ -387,12 +400,12 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
                     <div ref={shareRef} style={{ position: 'relative', display: 'flex', justifyContent: 'flex-end', alignItems: 'flex-start', gap: 8, paddingTop: 10 }}>
                         {wait > 0 && (
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 36, padding: '0 14px', borderRadius: 9999, background: 'var(--surface-2)', font: '500 14px/20px var(--font-sans)', whiteSpace: 'nowrap' }}>
-                                <CountdownRing progress={wait / RATE_WAIT_S} size={16} />Too fast. Ready in {wait}s
+                                <CountdownRing progress={wait / waitTotal} size={16} />Too fast. Ready in {wait}s
                             </span>
                         )}
                         {dailyReached ? (
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '6px 14px', borderRadius: 16, background: 'var(--surface-2)', font: '400 13px/18px var(--font-sans)', maxWidth: 240 }}>
-                                <Clock size={16} style={{ flexShrink: 0 }} /><span>You&rsquo;ve made {me?.usage.charts_today ?? limit} of {limit ?? '…'} charts today. More in {untilUtcMidnight()}.</span>
+                                <Clock size={16} style={{ flexShrink: 0 }} /><span>You&rsquo;ve made {me?.usage.charts_today ?? limit} of {limit ?? '…'} charts today. More in {hoursMinutes(dailyUntil ? (dailyUntil - Date.now()) / 1000 : secsToUtcMidnight())}.</span>
                             </span>
                         ) : (
                             <Button variant="primary" size="sm" icon={Share2} disabled={blocked} onClick={onShare}>Share</Button>
