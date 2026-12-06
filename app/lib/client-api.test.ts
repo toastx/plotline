@@ -4,7 +4,7 @@ import { afterEach, test } from 'node:test';
 
 process.env.NEXT_PUBLIC_DEV_AUTH = '1';
 process.env.NEXT_PUBLIC_API_URL = 'http://api.test';
-const { ApiFailure, previewChart, searchTokens } = await import('./client-api.ts');
+const { ApiFailure, createChart, previewChart, searchTokens } = await import('./client-api.ts');
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
@@ -34,4 +34,18 @@ test('a non-JSON error body still becomes a typed failure', async () => {
 test('transport failures become a network error, not a crash', async () => {
     globalThis.fetch = (async () => { throw new TypeError('fetch failed'); }) as typeof fetch;
     await assert.rejects(searchTokens('bonk'), (e: InstanceType<typeof ApiFailure>) => e.status === 0 && e.code === 'network');
+});
+
+test('a 401 on a sent token is retried once without it for preview, but not for chart creation', async () => {
+    const seen: Array<Record<string, string>> = [];
+    globalThis.fetch = (async (_u: string, init: RequestInit) => {
+        const headers = init.headers as Record<string, string>;
+        seen.push(headers);
+        return headers.Authorization ? new Response('{"error":{"code":"unauthorized","message":"expired"}}', { status: 401 }) : new Response('{"spec":1}', { status: 200 });
+    }) as typeof fetch;
+    assert.deepEqual(await previewChart({ prompt: 'x' }), { spec: 1 });
+    assert.deepEqual(seen.map(h => 'Authorization' in h), [true, false]);
+    seen.length = 0;
+    await assert.rejects(createChart({ spec: {} as never, call: true }), (e: InstanceType<typeof ApiFailure>) => e.status === 401);
+    assert.equal(seen.length, 1);
 });

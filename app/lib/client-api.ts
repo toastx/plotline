@@ -1,4 +1,4 @@
-// Browser client for the Rust session routes (POST /v1/charts/preview, POST /v1/charts, GET /v1/tokens/search).
+// Browser client for the Rust API: preview and token search work signed out (per-IP limit); /v1/charts and /v1/me need a session.
 import type {
     ApiError, ChartListResponse, CreateChartRequest, CreateChartResponse, MeResponse, PreviewRequest, PreviewResponse, TokenResult, TokenSearchResponse,
 } from '@plotline/types';
@@ -38,31 +38,38 @@ export class ApiFailure extends Error {
 
 export const isAbort = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
 
-async function call<T>(path: string, signal: AbortSignal | undefined, json?: unknown): Promise<T> {
-    const token = await getAccessToken();
-    if (!token) throw new ApiFailure(401, 'unauthorized', 'Sign in to create charts.');
-    let res: Response;
-    try {
-        res = await fetch(API_URL + path, {
-            method: json === undefined ? 'GET' : 'POST',
-            headers: { Authorization: `Bearer ${token}`, ...(json === undefined ? {} : { 'Content-Type': 'application/json' }) },
-            body: json === undefined ? undefined : JSON.stringify(json),
-            signal,
-        });
-    } catch (e) {
-        if (isAbort(e)) throw e;
-        throw new ApiFailure(0, 'network', `Can't reach the API at ${API_URL}. Is it running, and is CORS set to this origin?`);
+/**
+ * `anonymous` routes (preview, token search) work without a session: no `Authorization` header is sent when signed out,
+ * and a 401 on a sent token (stale or expired session) is retried once without it, so a broken session never blocks a chart.
+ */
+async function call<T>(path: string, signal: AbortSignal | undefined, json?: unknown, anonymous = false): Promise<T> {
+    let token = await getAccessToken();
+    if (!token && !anonymous) throw new ApiFailure(401, 'unauthorized', 'Sign in to create charts.');
+    for (;;) {
+        let res: Response;
+        try {
+            res = await fetch(API_URL + path, {
+                method: json === undefined ? 'GET' : 'POST',
+                headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(json === undefined ? {} : { 'Content-Type': 'application/json' }) },
+                body: json === undefined ? undefined : JSON.stringify(json),
+                signal,
+            });
+        } catch (e) {
+            if (isAbort(e)) throw e;
+            throw new ApiFailure(0, 'network', `Can't reach the API at ${API_URL}. Is it running, and is CORS set to this origin?`);
+        }
+        if (res.ok) return (await res.json()) as T;
+        if (res.status === 401 && token && anonymous) { token = null; continue; }
+        const body = (await res.json().catch(() => null)) as Partial<ApiError> | null;
+        const e = body?.error;
+        throw new ApiFailure(res.status, e?.code ?? 'unknown', e?.message ?? res.statusText, e?.req_id, e?.candidates, e?.query);
     }
-    if (res.ok) return (await res.json()) as T;
-    const body = (await res.json().catch(() => null)) as Partial<ApiError> | null;
-    const e = body?.error;
-    throw new ApiFailure(res.status, e?.code ?? 'unknown', e?.message ?? res.statusText, e?.req_id, e?.candidates, e?.query);
 }
 
-export const previewChart = (body: PreviewRequest, signal?: AbortSignal) => call<PreviewResponse>('/v1/charts/preview', signal, body);
+export const previewChart = (body: PreviewRequest, signal?: AbortSignal) => call<PreviewResponse>('/v1/charts/preview', signal, body, true);
 export const createChart = (body: CreateChartRequest, signal?: AbortSignal) => call<CreateChartResponse>('/v1/charts', signal, body);
 export const searchTokens = (q: string, signal?: AbortSignal) =>
-    call<TokenSearchResponse>(`/v1/tokens/search?q=${encodeURIComponent(q)}`, signal).then(r => r.results);
+    call<TokenSearchResponse>(`/v1/tokens/search?q=${encodeURIComponent(q)}`, signal, undefined, true).then(r => r.results);
 export const getMe = (signal?: AbortSignal) => call<MeResponse>('/v1/me', signal);
 export const listCharts = (cursor?: string | null, signal?: AbortSignal) =>
     call<ChartListResponse>(`/v1/charts?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, signal);

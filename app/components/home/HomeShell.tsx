@@ -18,7 +18,6 @@ export default function HomeShell() {
     const [phase, setPhase] = useState<Phase>('home');
     const [prompt, setPrompt] = useState<string | null>(null);
     const [flip, setFlip] = useState<FlipFrom | undefined>();
-    const [from, setFrom] = useState<'hero' | 'close' | null>(null);
     const [sy, setSy] = useState(0);
     const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const pushed = useRef(false);
@@ -31,10 +30,9 @@ export default function HomeShell() {
     };
     const toTop = () => requestAnimationFrame(() => window.scrollTo(0, 0));
 
-    const go = (p: string, rect: FlipFrom, which: 'hero' | 'close') => {
+    const go = (p: string, rect: FlipFrom) => {
         setSy(window.scrollY);
         setFlip(rect);
-        setFrom(which);
         setPrompt(p);
         setPhase('leaving');
         history.pushState({ plotline: 'builder' }, '');
@@ -47,7 +45,7 @@ export default function HomeShell() {
         pushed.current = false;
         setSy(window.scrollY);
         setPhase('returning');
-        settle('home', returnMs(), () => { setPrompt(null); setFlip(undefined); setFrom(null); });
+        settle('home', returnMs(), () => { setPrompt(null); setFlip(undefined); });
         toTop();
     }, []);
     const home = () => { if (pushed.current) { pushed.current = false; history.back(); } else back(); };
@@ -71,7 +69,7 @@ export default function HomeShell() {
                     <Builder initialPrompt={prompt} flipFrom={flip} onHome={home} />
                 </div>
             )}
-            {phase !== 'builder' && <Landing onSubmit={go} leaving={phase === 'leaving' ? from : null} entering={phase === 'returning'} frozenTop={sy} />}
+            {phase !== 'builder' && <Landing onSubmit={go} leaving={phase === 'leaving'} entering={phase === 'returning'} frozenTop={sy} />}
         </>
     );
 }
