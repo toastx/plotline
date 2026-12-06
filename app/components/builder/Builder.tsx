@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Clock, Info, Share2 } from 'lucide-react';
 import type { ChartData, ChartSpec, PreviewRequest, PreviewResponse, TokenResult } from '@plotline/types';
 import PlotlineChart from '@/components/charts/PlotlineChart';
@@ -14,11 +14,15 @@ import { LOGIN_CONFIGURED } from '@/lib/auth';
 import { ApiFailure, createChart, isAbort, previewChart, searchTokens } from '@/lib/client-api';
 import { limitTokens, replaceName, tokensIn, typoVariants } from '@/lib/prompt-fix';
 import { MAX_SERIES, dataKey, fitRange, iso, requestSpec, seriesFrom } from '@/lib/spec-edit';
-import { ChartSkeleton, StageNote, UnavailableNotice } from './ChartStage';
+import { ChartSkeleton, StageError, StageNote, UnavailableNotice } from './ChartStage';
 import ShareSheet, { type Shared } from './ShareSheet';
 import SpecChips, { type Edit, type OpenKey } from './SpecChips';
 
 const DEBOUNCE_MS = 500;
+// Home -> chart: the skeleton is shown at least this long (no flash on a fast answer), then the steps finish, then the chart crossfades in
+const MIN_SKELETON_MS = 400;
+const FINISH_MS = 360;
+const ARRIVE_MS = 1500; // how long the arrival animation classes stay on the chart
 const RATE_WAIT_S = 15;            // the API sends no retry hint for the preview limit; wait a fixed breath
 const RETRY_STEPS_S = [8, 16, 30]; // self-retry while prices are down
 
@@ -56,7 +60,10 @@ async function optionsFor(f: ApiFailure, signal: AbortSignal): Promise<Fix['opti
     return [];
 }
 
-export default function Builder({ initialPrompt = '', onHome }: { initialPrompt?: string; onHome?: () => void }) {
+/** Where the home prompt was, so the builder's prompt bar can glide up from it. */
+export type FlipFrom = { left: number; top: number; width: number; height: number };
+
+export default function Builder({ initialPrompt = '', onHome, flipFrom }: { initialPrompt?: string; onHome?: () => void; flipFrom?: FlipFrom }) {
     const account = useAccount();
     const { auth, me, refreshMe, setSignInOpen } = account;
     const [typed, setTyped] = useState(initialPrompt);
@@ -84,10 +91,55 @@ export default function Builder({ initialPrompt = '', onHome }: { initialPrompt?
     const [shareError, setShareError] = useState<string | null>(null);
     const [shared, setShared] = useState<Shared | null>(null);
     const [authNotice, setAuthNotice] = useState<string | null>(null);
+    const [arrived, setArrived] = useState(false);       // the answer is in; the skeleton's steps are finishing
+    const [entered, setEntered] = useState(false);       // everything under the prompt has risen in
+    const [skelOut, setSkelOut] = useState(false);      // arrival window: skeleton overlay fading out over the new chart
+    const [skelFade, setSkelFade] = useState(false);
+    const [chartIn, setChartIn] = useState(false);
     const abort = useRef<AbortController | null>(null);
+    const thinkAt = useRef(0);
+    const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+    const promptForm = useRef<HTMLFormElement>(null);
     const lastRun = useRef<(() => void) | null>(null);
     const signIn = useSignIn();
     const shareRef = useDismiss<HTMLDivElement>(shareSignIn, () => setShareSignIn(false));
+
+    // The prompt bar starts where the home prompt was and glides to its place; the rest rises in behind it
+    useLayoutEffect(() => {
+        const el = promptForm.current;
+        if (!flipFrom || !el || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        el.style.transition = 'none';
+        el.style.transform = ''; // measure the resting position (a previous run of this effect, e.g. Strict Mode, may have offset it)
+        const to = el.getBoundingClientRect();
+        const dx = flipFrom.left + flipFrom.width / 2 - (to.left + to.width / 2), dy = flipFrom.top + flipFrom.height / 2 - (to.top + to.height / 2);
+        el.style.transition = 'none';
+        el.style.transformOrigin = 'center';
+        el.style.zIndex = '40'; // above the landing while it fades
+        el.style.transform = `translate(${dx}px, ${dy}px) scale(${flipFrom.width / to.width})`;
+        el.getBoundingClientRect();
+        const raf = requestAnimationFrame(() => { el.style.transition = 'transform var(--dur-glide) var(--ease-enter)'; el.style.transform = ''; });
+        const done = setTimeout(() => { el.style.zIndex = ''; el.style.transition = ''; }, 800);
+        return () => { cancelAnimationFrame(raf); clearTimeout(done); };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+    useEffect(() => { const r = requestAnimationFrame(() => setEntered(true)); return () => cancelAnimationFrame(r); }, []);
+    useEffect(() => () => timers.current.forEach(clearTimeout), []);
+    const later = (fn: () => void, ms: number) => { timers.current.push(setTimeout(fn, ms)); };
+
+    /** The answer is in. Keep the skeleton up for its minimum time, let the steps finish, then crossfade to the chart and draw the line in. */
+    const reveal = () => {
+        setArrived(true);
+        const wait = Math.max(0, MIN_SKELETON_MS - (Date.now() - thinkAt.current)) + FINISH_MS;
+        later(() => {
+            setThinking(false);
+            setArrived(false);
+            setSkelOut(true);
+            setSkelFade(false);
+            setChartIn(false);
+            requestAnimationFrame(() => requestAnimationFrame(() => { setChartIn(true); setSkelFade(true); }));
+            later(() => { setSkelOut(false); setSkelFade(false); }, ARRIVE_MS);
+        }, wait);
+    };
 
     // ---------- previews ----------
     const succeed = (r: PreviewResponse, adopt: boolean, sent?: ChartSpec) => {
@@ -98,11 +150,12 @@ export default function Builder({ initialPrompt = '', onHome }: { initialPrompt?
         setError(null);
         setDown(null);
         setLoading(false);
-        setThinking(false);
+        if (adopt) reveal(); else setThinking(false);
     };
     const failed = (f: ApiFailure, retry: () => void) => {
         setLoading(false);
         setThinking(false);
+        setArrived(false);
         if (f.code === 'unauthorized') setSignInOpen(true);
         if (f.code === 'quota_exceeded') { setWaitUntil(Date.now() + RATE_WAIT_S * 1000); setError(null); return; }
         if (f.code === 'upstream_unavailable' || f.code === 'network') {
@@ -113,6 +166,10 @@ export default function Builder({ initialPrompt = '', onHome }: { initialPrompt?
         setError(f);
     };
     const begin = () => {
+        timers.current.forEach(clearTimeout);
+        timers.current = [];
+        setArrived(false);
+        setSkelOut(false);
         abort.current?.abort();
         const ac = new AbortController();
         abort.current = ac;
@@ -127,6 +184,7 @@ export default function Builder({ initialPrompt = '', onHome }: { initialPrompt?
         if (!sentence) return;
         const ac = begin();
         setThinking(true);
+        thinkAt.current = Date.now();
         setTyped(sentence);
         setShared(null);
         setSuggested(false);
@@ -270,6 +328,9 @@ export default function Builder({ initialPrompt = '', onHome }: { initialPrompt?
     }, [shown]);
     const tickers = useMemo(() => [...(spec?.series.map(s => s.label) ?? []), ...fixes.map(f => f.options[f.chosen].label)], [spec, fixes]);
     const marks = useMemo(() => fixes.map(f => ({ from: f.from, to: f.options[f.chosen].label })), [fixes]);
+    const guess = useMemo(() => tokensIn(typed).slice(0, MAX_SERIES).map(t => t.text.replace(/^\$/, '').toUpperCase()), [typed]);
+    const hasNotes = (fixes.length > 0 || suggested || overflow.length > 0) && !thinking;
+    const slotOpen = hasNotes;
     const walletEmpty = !!(spec?.wallet && shown && (shown.data.wallet?.trades.length ?? 0) === 0 && !loading && !thinking);
     const lastAt = shown ? new Date(shown.data.generated_at * 1000).toISOString().slice(11, 16) : undefined;
     const price = shown?.data.stats.last ?? 0;
@@ -293,8 +354,12 @@ export default function Builder({ initialPrompt = '', onHome }: { initialPrompt?
                 <div className="bld-row">
                     <span />
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                        <PromptInput value={typed} onChange={v => { setTyped(v); setFixes([]); setSuggested(false); }} onSubmit={v => void runPrompt(v)} tickers={tickers} marks={marks}
+                        <PromptInput value={typed} onChange={v => { setTyped(v); setFixes([]); setSuggested(false); }} onSubmit={v => void runPrompt(v)} tickers={tickers} marks={marks} formRef={promptForm}
                             disabled={wait > 0 || (thinking && !spec)} autoFocus={!initialPrompt} />
+                        {/* Corrections / suggestions open smoothly under the prompt; the common case (none) leaves the chart exactly where the skeleton was */}
+                        <div style={{ display: 'grid', gridTemplateRows: slotOpen ? '1fr' : '0fr', transition: 'grid-template-rows var(--dur-xfade) var(--ease-state)' }}>
+                            <div style={{ overflow: 'hidden', minHeight: 0 }}>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 12, justifyContent: 'center' }}>
                         {fixes.length > 0 && !thinking && (
                             <div className="bld-note">
                                 <span style={{ color: 'var(--text-secondary)' }}>Charting {spec?.series.map(x => x.label).join(' and ')}. Meant something else?</span>
@@ -315,6 +380,9 @@ export default function Builder({ initialPrompt = '', onHome }: { initialPrompt?
                         {overflow.length > 0 && !thinking && (
                             <div className="bld-note"><span style={{ color: 'var(--text-secondary)' }}>Charted the first {MAX_SERIES} tokens. Left out {overflow.join(', ')}.</span><Chip dashed label={overflow[0]} logo={<TokenLogo symbol={overflow[0]} size={24} />} /></div>
                         )}
+                                </div>
+                            </div>
+                        </div>
                     </div>
                     <div ref={shareRef} style={{ position: 'relative', display: 'flex', justifyContent: 'flex-end', alignItems: 'flex-start', gap: 8, paddingTop: 10 }}>
                         {wait > 0 && (
@@ -337,38 +405,39 @@ export default function Builder({ initialPrompt = '', onHome }: { initialPrompt?
                     </div>
                 </div>
 
-                {error && (
-                    <div role="alert" className="bld-banner">
-                        <strong style={{ fontWeight: 500 }}>{TITLES[error.code] ?? error.code}.</strong> <span style={{ color: 'var(--text-secondary)' }}>{error.message}</span>
-                        {error.code === 'unauthorized' && <Button size="sm" variant="primary" style={{ marginLeft: 12 }} onClick={() => setSignInOpen(true)}>Sign in</Button>}
-                    </div>
-                )}
-
+                <div className="bld-below" data-in={entered || undefined} style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                 {thinking || (!chartSpec && !error) ? (
-                    <ChartSkeleton loading={thinking || loading} />
+                    <ChartSkeleton loading={thinking || loading} done={arrived} tokens={guess} found={arrived && shown ? shown.spec.series.map(x => x.label) : []} />
                 ) : chartSpec && shown ? (
                     <div style={{ position: 'relative' }}>
-                        <div style={{ opacity: down ? 0.3 : loading ? 0.6 : 1, transition: 'opacity var(--dur-state)' }}>
-                            <PlotlineChart spec={chartSpec} data={shown.data} wordmark plotHeight={430} tag={suggested ? 'Suggested' : undefined} subtitle={suggested ? 'last 90 days' : undefined}
-                                hoverHint="Click to add an annotation" onPlotClick={onPlotClick} />
+                        <div className={skelOut ? 'bld-arrive' : undefined} data-in={chartIn || undefined}>
+                            <div style={{ opacity: down ? 0.3 : loading ? 0.6 : 1, transition: 'opacity var(--dur-state)' }}>
+                                <PlotlineChart spec={chartSpec} data={shown.data} wordmark plotHeight={430} tag={suggested ? 'Suggested' : undefined} subtitle={suggested ? 'last 90 days' : undefined}
+                                    animateIn={skelOut} hoverHint="Click to add an annotation" onPlotClick={onPlotClick} />
+                            </div>
                         </div>
+                        {skelOut && <div className="bld-skel-out" data-out={skelFade || undefined}><ChartSkeleton complete loading={false} found={shown.spec.series.map(x => x.label)} /></div>}
                         {down && <UnavailableNotice retryIn={retryIn} lastAt={lastAt} onRetry={() => lastRun.current?.()} />}
                         {!down && walletEmpty && spec?.wallet && (
                             <StageNote action="Widen range" onAction={widen}>No {walletToken} trades from <span style={{ fontFamily: 'var(--font-mono)' }}>{spec.wallet.address.slice(0, 4)}…{spec.wallet.address.slice(-4)}</span> in this range.</StageNote>
                         )}
                     </div>
                 ) : (
-                    <div style={{ position: 'relative' }}><ChartSkeleton loading={false} />{down && <UnavailableNotice retryIn={retryIn} onRetry={() => lastRun.current?.()} />}</div>
+                    <div style={{ position: 'relative' }}><ChartSkeleton loading={false} />{down && <UnavailableNotice retryIn={retryIn} onRetry={() => lastRun.current?.()} />}{!down && error && <StageError title={TITLES[error.code] ?? error.code} message={error.message} onSignIn={error.code === 'unauthorized' ? () => setSignInOpen(true) : undefined} />}</div>
                 )}
+                {chartSpec && shown && !thinking && !down && error && <div className="bld-banner" role="alert"><strong style={{ fontWeight: 500 }}>{TITLES[error.code] ?? error.code}.</strong> <span style={{ color: 'var(--text-secondary)' }}>{error.message}</span></div>}
 
-                {spec && (
-                    <SpecChips spec={spec} edit={edit} open={open} setOpen={setOpen} miniSeries={miniSeries} maxNote={maxNote} onMaxNote={setMaxNote} />
+                {spec && !thinking && (
+                    <div style={{ animation: 'pl-lnd-in var(--dur-xfade) var(--ease-enter) both' }}>
+                        <SpecChips spec={spec} edit={edit} open={open} setOpen={setOpen} miniSeries={miniSeries} maxNote={maxNote} onMaxNote={setMaxNote} />
+                    </div>
                 )}
                 {warnings.length > 0 && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'center' }}>
                         {warnings.map(w => <span key={w} className="ui-mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--text-tertiary)' }}><Info size={12} />{w}</span>)}
                     </div>
                 )}
+                </div>
             </main>
             {shareOpen && spec && (
                 <ShareSheet shared={shared} price={price} busy={sharing} error={shareError} signedIn={auth.status === 'in'} onCreate={create} onClose={() => setShareOpen(false)} />

@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { ArrowUp, ChevronLeft, ChevronRight } from 'lucide-react';
 import './ui.css';
 
 export type PromptMark = { from: string; to: string };
 
 /** Sentence input. Names in `tickers` get the soft highlight pill; `marks` show a typo underlined with its "→ BONK" correction. */
-export function PromptInput({ value, onChange, onSubmit, tickers = [], marks = [], placeholder = 'BONK vs WIF since October, mark the Coinbase listing', disabled, autoFocus, style, ariaLabel = 'Describe your chart' }: {
+export function PromptInput({ value, onChange, onSubmit, tickers = [], marks = [], placeholder = 'BONK vs WIF since October, mark the Coinbase listing', disabled, autoFocus, style, ariaLabel = 'Describe your chart', formRef }: {
     value: string;
     onChange?: (v: string) => void;
     onSubmit?: (v: string) => void;
@@ -18,6 +18,8 @@ export function PromptInput({ value, onChange, onSubmit, tickers = [], marks = [
     autoFocus?: boolean;
     style?: CSSProperties;
     ariaLabel?: string;
+    /** The <form> element, for measuring (the home -> builder glide). */
+    formRef?: Ref<HTMLFormElement>;
 }) {
     const mirror = useMemo(() => {
         const names = tickers.map(t => t.replace(/[$]/g, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).filter(Boolean);
@@ -37,7 +39,7 @@ export function PromptInput({ value, onChange, onSubmit, tickers = [], marks = [
         return out;
     }, [value, tickers, marks]);
     return (
-        <form className="ui-prompt" style={style} onSubmit={e => { e.preventDefault(); if (value.trim()) onSubmit?.(value); }}>
+        <form ref={formRef} className="ui-prompt" style={style} onSubmit={e => { e.preventDefault(); if (value.trim()) onSubmit?.(value); }}>
             <div aria-hidden="true" className="ui-prompt-text ui-prompt-mirror">{mirror}</div>
             <input className="ui-prompt-text" value={value} disabled={disabled} placeholder={placeholder} autoFocus={autoFocus} aria-label={ariaLabel} onChange={e => onChange?.(e.target.value)} />
             <button type="submit" className="ui-prompt-submit" aria-label="Make chart" disabled={disabled || !value.trim()}><ArrowUp size={20} /></button>

@@ -4,22 +4,45 @@ import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Check, RotateCw } from 'lucide-react';
 import { Button } from '@/components/ui/core';
 
-const STEPS = ['Reading sentence', 'Finding tokens', 'Fetching prices', 'Drawing'];
-// The API is one request, so the steps advance on a timer until the answer lands (the last one waits for it)
+// The API is one request, so the steps advance on a timer until the answer lands; the last one waits for it
 const AT = [450, 1300, 2600];
+const FINISH_STEP_MS = 90; // once the answer is in, the remaining steps tick through quickly
 
 function Pulse() { return <span style={{ width: 8, height: 8, borderRadius: 99, background: 'var(--accent-secondary)', animation: 'pl-pulse 1.2s ease-in-out infinite' }} />; }
 
-/** The chart card while the first answer is on its way: progress steps over a shimmering ghost line. */
-export function ChartSkeleton({ plotHeight = 430, loading = true, children }: { plotHeight?: number; loading?: boolean; children?: ReactNode }) {
-    const [step, setStep] = useState(0);
+/** Same outer height as the arriving chart card (plot 430), so a chart, an error or a suggestion lands without a layout jump. */
+export const CARD_EXTRA = 200;
+
+/**
+ * The chart card while the first answer is on its way: step strip over a shimmering ghost line.
+ * `tokens` are guessed from the sentence while waiting and `found` are the names the API resolved; `done` ticks the rest of the steps.
+ */
+export function ChartSkeleton({ plotHeight = 430, loading = true, done = false, complete = false, tokens = [], found = [], children }: {
+    plotHeight?: number;
+    loading?: boolean;
+    done?: boolean;
+    /** Render with every step already finished (the fading overlay when the chart arrives). */
+    complete?: boolean;
+    tokens?: string[];
+    found?: string[];
+    children?: ReactNode;
+}) {
+    const [step, setStep] = useState(complete ? 4 : 0);
     const id = useId().replace(/:/g, '');
     useEffect(() => {
-        setStep(0);
+        if (complete) return;
+        setStep(loading ? 0 : -1); // idle skeleton (error / empty state): nothing is in progress
         if (!loading) return;
         const timers = AT.map((ms, i) => setTimeout(() => setStep(i + 1), ms));
         return () => timers.forEach(clearTimeout);
-    }, [loading]);
+    }, [loading, complete]);
+    useEffect(() => {
+        if (!done || complete) return;
+        const t = setInterval(() => setStep(n => { if (n >= 4) { clearInterval(t); return n; } return n + 1; }), FINISH_STEP_MS);
+        return () => clearInterval(t);
+    }, [done]);
+    const names = found.length ? found : tokens;
+    const STEPS = ['Reading sentence', found.length ? `Found ${names.join(', ')}` : names.length ? `Finding ${names.join(', ')}` : 'Finding tokens', 'Fetching prices', 'Drawing'];
     const W = 1000, H = plotHeight, ys = [0.1, 0.32, 0.55, 0.78, 0.96].map(f => f * (H - 28));
     const ghost = Array.from({ length: 41 }, (_, i) => `${i ? 'L' : 'M'}${(16 + (i / 40) * (W - 90)).toFixed(1)} ${(H * 0.62 - i * (H * 0.0085) + Math.sin(i * 1.7) * 16 + Math.sin(i * 0.6) * 24).toFixed(1)}`).join('');
     const dot = (state: 'done' | 'now' | 'todo') => (
@@ -28,7 +51,7 @@ export function ChartSkeleton({ plotHeight = 430, loading = true, children }: { 
         </span>
     );
     return (
-        <div className="pl-card" style={{ position: 'relative', background: 'var(--surface-1)', border: '1px solid var(--border-hairline)', borderRadius: 16, padding: '20px 24px 16px', display: 'flex', flexDirection: 'column', gap: 16 }} aria-busy={loading} aria-label="Drawing your chart">
+        <div className="pl-card" style={{ position: 'relative', background: 'var(--surface-1)', border: '1px solid var(--border-hairline)', borderRadius: 16, padding: '20px 24px 16px', display: 'flex', flexDirection: 'column', gap: 16, boxSizing: 'border-box', minHeight: plotHeight + CARD_EXTRA }} aria-busy={loading} aria-label="Drawing your chart">
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, height: 28, font: '500 14px/20px var(--font-sans)', flexWrap: 'wrap' }}>
                     {STEPS.map((label, i) => {
@@ -40,9 +63,9 @@ export function ChartSkeleton({ plotHeight = 430, loading = true, children }: { 
                             </span>
                         );
                     })}
-                    <span className="ui-mono" style={{ marginLeft: 'auto', color: 'var(--text-tertiary)' }}>CoinGecko</span>
+                    <span className="ui-mono" style={{ marginLeft: 'auto', color: 'var(--text-tertiary)' }}>CoinGecko · {Math.max(1, Math.min(step + 1, 4))} of 4</span>
                 </div>
-                <div style={{ height: 2, borderRadius: 9999, background: 'var(--surface-2)', overflow: 'hidden' }}><div style={{ width: `${((step + 1) / STEPS.length) * 100}%`, height: '100%', background: 'var(--accent-secondary)', transition: 'width 600ms ease-out' }} /></div>
+                <div style={{ height: 2, borderRadius: 9999, background: 'var(--surface-2)', overflow: 'hidden' }}><div style={{ width: `${(Math.max(0, Math.min(step + 1, 4)) / STEPS.length) * 100}%`, height: '100%', background: 'var(--accent-secondary)', transition: 'width 600ms ease-out' }} /></div>
             </div>
             <div style={{ position: 'relative', height: plotHeight }}>
                 <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} preserveAspectRatio="none" style={{ position: 'absolute', inset: 0 }} aria-hidden="true">
@@ -92,6 +115,19 @@ export function StageNote({ children, action, onAction }: { children: ReactNode;
         <div role="status" style={{ position: 'absolute', right: 24, bottom: 62, zIndex: 5, width: 340, maxWidth: 'calc(100% - 48px)', boxSizing: 'border-box', background: 'var(--surface-1)', border: '1px solid var(--border-hairline)', borderRadius: 16, padding: '12px 12px 12px 16px', display: 'flex', alignItems: 'center', gap: 12 }}>
             <span style={{ flex: 1, font: '400 13px/18px var(--font-sans)' }}>{children}</span>
             {action && <Button variant="secondary" size="sm" onClick={onAction}>{action}</Button>}
+        </div>
+    );
+}
+
+/** A real error (invalid spec, not signed in...) shown inside the card area, where the chart will be, so nothing moves. */
+export function StageError({ title, message, onSignIn }: { title: string; message: string; onSignIn?: () => void }) {
+    return (
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 5, padding: 24 }}>
+            <div role="alert" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, maxWidth: 460, textAlign: 'center', padding: '18px 24px', borderRadius: 16, background: 'var(--surface-1)', border: '1px solid var(--border-hairline)' }}>
+                <span style={{ font: '500 16px/24px var(--font-sans)' }}>{title}</span>
+                <span style={{ font: '400 14px/20px var(--font-sans)', color: 'var(--text-secondary)' }}>{message}</span>
+                {onSignIn && <Button size="sm" onClick={onSignIn}>Sign in</Button>}
+            </div>
         </div>
     );
 }
