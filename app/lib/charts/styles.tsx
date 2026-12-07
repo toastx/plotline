@@ -190,7 +190,7 @@ export const hatch: Direction = (spec, data, size, hover) => {
 };
 
 // ---------- margin: drawdown and recovery shaded in two tones against their reference levels, explained in a margin column ----------
-const MARGIN: [Tone & { a: string; b: string }, Tone & { a: string; b: string }] = [
+export const MARGIN: [Tone & { a: string; b: string }, Tone & { a: string; b: string }] = [
     { bg: '#F5EFE3', ink: '#2A241E', muted: '#6B6257', grid: '#E3DACB', line: '#2A241E', soft: '#ECE3D2', a: '#A8581A', b: '#2C6B66' },
     { bg: '#1B1712', ink: '#F1E9DA', muted: '#A89E8E', grid: '#2E2820', line: '#F1E9DA', soft: '#25201A', a: '#E39A55', b: '#62B7AE' },
 ];
@@ -242,7 +242,7 @@ export const margin: Direction = (spec, data, size, hover) => {
 };
 
 // ---------- lime: the percentage is the picture; the chart is a full-bleed band along the bottom ----------
-const LIME: [Tone, Tone] = [
+export const LIME: [Tone, Tone] = [
     { bg: '#D4FF3A', ink: '#0A0A0A', muted: '#33400A', grid: '#B9E02A', line: '#0A0A0A', soft: '#C2EC28' },
     { bg: '#060606', ink: '#FFFFFF', muted: '#A3A39B', grid: '#222222', line: '#D4FF3A', soft: '#18210A' },
 ];
@@ -277,11 +277,11 @@ export const lime: Direction = (spec, data, size, hover) => {
 };
 
 // ---------- cobalt: cobalt field, one white line, tilted sticker labels ----------
-const COBALT: [Tone, Tone] = [
+export const COBALT: [Tone, Tone] = [
     { bg: '#EEF0FF', ink: '#14208F', muted: '#4B58C9', grid: '#C9CEFA', line: '#2B3FE0', soft: '#DCE1FF' },
     { bg: '#2B3FE0', ink: '#FFFFFF', muted: '#D5DAFA', grid: '#6A78EA', line: '#FFFFFF', soft: '#4054E3' },
 ];
-const YELLOW = '#FFE14D', BLACK = '#111111';
+export const YELLOW = '#FFE14D', BLACK = '#111111';
 export const cobalt: Direction = (spec, data, size, hover) => {
     const dark = spec.theme.mode === 'dark', t = COBALT[+dark], bric = face('bricolage', size);
     const S = scene(spec, data, size, lookOf(t, dark, { cols: dark ? ['#FFFFFF', YELLOW, '#FF9AB8'] : [t.line, '#D99A00', '#D6336C'], fonts: { sans: bric, display: bric } }));
