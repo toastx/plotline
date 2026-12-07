@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::{
     Extension, Json,
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::StatusCode,
 };
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
@@ -16,7 +16,7 @@ use crate::{
     api::routes::AppState,
     auth::User,
     db,
-    error::AppError,
+    error::{ApiJson, ApiQuery, AppError},
     types::{
         AnchorKind, AnchorSpec, Annotation, ChartData, ChartListResponse, ChartSpec, CreateChartRequest,
         CreateChartResponse, InternalChartResponse, MeResponse, Plan, Range, SeriesSpec, Theme, Usage, Variant,
@@ -74,7 +74,7 @@ pub async fn me(
 pub async fn create(
     State(state): State<AppState>,
     Extension(User(user)): Extension<User>,
-    Json(req): Json<CreateChartRequest>,
+    ApiJson(req): ApiJson<CreateChartRequest>,
 ) -> Result<(StatusCode, Json<CreateChartResponse>), AppError> {
     let pool = state.pool()?;
     let now = Utc::now();
@@ -131,7 +131,7 @@ pub struct ListParams {
 pub async fn list(
     State(state): State<AppState>,
     Extension(User(user)): Extension<User>,
-    Query(p): Query<ListParams>,
+    ApiQuery(p): ApiQuery<ListParams>,
 ) -> Result<Json<ChartListResponse>, AppError> {
     let limit = p.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
     Ok(Json(

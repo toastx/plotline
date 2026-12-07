@@ -466,6 +466,88 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn malformed_requests_use_the_error_envelope() {
+        let (base, http) = app().await;
+        let origin = "https://plotline.test";
+        let spec = r#"{"v":1,"title":"t","series":[{"kind":"coin","id":"bonk","label":"B"}],
+            "range":{"from":"2026-10-01T00:00:00Z","to":null}"#;
+        let post = |content_type: Option<&'static str>, body: String| {
+            let mut r = http
+                .post(format!("{base}/v1/charts/preview"))
+                .header("origin", origin)
+                .header("authorization", DEV)
+                .body(body);
+            if let Some(ct) = content_type {
+                r = r.header("content-type", ct);
+            }
+            r.send()
+        };
+        let json = Some("application/json");
+        let cases = [
+            (
+                "unknown variant",
+                json,
+                format!(r#"{{"spec":{spec},"variant":"neon"}}}}"#),
+                "unknown variant `neon`",
+            ),
+            ("malformed json", json, "{not json".to_owned(), "key must be a string"),
+            (
+                "missing content type",
+                None,
+                r#"{"prompt":"$BONK"}"#.to_owned(),
+                "Content-Type",
+            ),
+            ("wrong type", json, r#"{"prompt":5}"#.to_owned(), "invalid type"),
+            ("empty body", json, String::new(), "EOF"),
+        ];
+        for (name, ct, body, expect) in cases {
+            let res = post(ct, body).await.expect(name);
+            assert_eq!(res.headers()["access-control-allow-origin"], origin, "{name}");
+            let (s, e) = json_of(res).await;
+            assert_eq!(
+                (s, e["error"]["code"].as_str()),
+                (400, Some("invalid_spec")),
+                "{name}: {e}"
+            );
+            let message = e["error"]["message"].as_str().expect("message");
+            assert!(message.contains(expect), "{name}: {message}");
+            assert!(!message.contains("Failed to"), "{name}: {message}");
+            assert!(
+                message.chars().count() <= 303 && e["error"]["req_id"].is_string(),
+                "{name}"
+            );
+        }
+        // the unknown-variant detail lists the valid ones and says where
+        let res = post(json, format!(r#"{{"spec":{spec},"variant":"neon"}}}}"#))
+            .await
+            .expect("variant");
+        let (_, e) = json_of(res).await;
+        assert!(e["error"]["message"].as_str().expect("m").contains("`heat`"));
+
+        // bad query strings on both routes that take one
+        let query = |path: &str| {
+            http.get(format!("{base}{path}"))
+                .header("origin", origin)
+                .header("authorization", DEV)
+                .send()
+        };
+        for path in ["/v1/tokens/search", "/v1/tokens/search?limit=3", "/v1/charts?limit=abc"] {
+            let res = query(path).await.expect(path);
+            assert_eq!(res.headers()["access-control-allow-origin"], origin, "{path}");
+            let (s, e) = json_of(res).await;
+            assert_eq!(
+                (s, e["error"]["code"].as_str()),
+                (400, Some("invalid_spec")),
+                "{path}: {e}"
+            );
+            assert!(
+                !e["error"]["message"].as_str().expect("m").contains("Failed to"),
+                "{path}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn saving_and_account_routes_stay_session_only() {
         let (base, http) = app().await;
         let spec = json!({"spec": {"v": 1, "title": "t", "series": [{"kind": "coin", "id": "bonk", "label": "B"}],

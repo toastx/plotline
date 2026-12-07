@@ -6,10 +6,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
-use axum::{
-    Extension, Json,
-    extract::{Query, State},
-};
+use axum::{Extension, Json, extract::State};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use futures::future::join_all;
 use moka::future::Cache;
@@ -25,7 +22,7 @@ use crate::{
     auth::{Caller, client_ip},
     charts::builder,
     db,
-    error::AppError,
+    error::{ApiJson, ApiQuery, AppError},
     types::{AnchorSpec, Annotation, ChartSpec, PreviewRequest, PreviewResponse, Range, Theme, TokenSearchResponse},
 };
 
@@ -221,7 +218,7 @@ pub async fn spec_from_prompt(
 pub async fn preview(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
-    Json(req): Json<PreviewRequest>,
+    ApiJson(req): ApiJson<PreviewRequest>,
 ) -> Result<Json<PreviewResponse>, AppError> {
     rate_limit(&state, &caller, Budget::Preview).await?;
     let now = Utc::now();
@@ -245,7 +242,7 @@ pub struct SearchParams {
 pub async fn token_search(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
-    Query(params): Query<SearchParams>,
+    ApiQuery(params): ApiQuery<SearchParams>,
 ) -> Result<Json<TokenSearchResponse>, AppError> {
     rate_limit(&state, &caller, Budget::Search).await?;
     Ok(Json(TokenSearchResponse {

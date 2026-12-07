@@ -1,8 +1,12 @@
 //! One error type for every route, rendered as the API.md error shape.
 
+use axum::http::request::Parts;
 use axum::{
     Json,
-    extract::Request,
+    extract::{
+        FromRequest, FromRequestParts, Query, Request,
+        rejection::{JsonRejection, QueryRejection},
+    },
     http::{
         HeaderValue, StatusCode,
         header::{CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER},
@@ -10,6 +14,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
+use serde::de::DeserializeOwned;
 
 use crate::types::{ApiError, ApiErrorBody, TokenResult};
 
@@ -164,9 +169,94 @@ pub async fn error_envelope(req: Request, next: Next) -> Response {
     out
 }
 
+/// Longest rejection detail sent to clients.
+const MAX_DETAIL_CHARS: usize = 300;
+
+/// Readable one-line detail for an axum rejection: serde's message without axum's wrapper
+/// prefixes, capped in length.
+fn clean_rejection(text: &str) -> String {
+    const PREFIXES: [&str; 3] = [
+        "Failed to deserialize the JSON body into the target type: ",
+        "Failed to parse the request body as JSON: ",
+        "Failed to deserialize query string: ",
+    ];
+    let text = PREFIXES
+        .iter()
+        .find_map(|p| text.strip_prefix(p))
+        .unwrap_or(text)
+        .trim();
+    match text.char_indices().nth(MAX_DETAIL_CHARS) {
+        Some((end, _)) => format!("{}...", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
+impl From<JsonRejection> for AppError {
+    fn from(r: JsonRejection) -> Self {
+        Self::InvalidSpec(clean_rejection(&r.body_text()))
+    }
+}
+
+impl From<QueryRejection> for AppError {
+    fn from(r: QueryRejection) -> Self {
+        Self::InvalidSpec(clean_rejection(&r.body_text()))
+    }
+}
+
+/// `Json<T>` whose rejections use the API error envelope (400 `invalid_spec`).
+pub struct ApiJson<T>(pub T);
+
+impl<T, S> FromRequest<S> for ApiJson<T>
+where
+    T: DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = AppError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, AppError> {
+        Ok(Self(Json::<T>::from_request(req, state).await?.0))
+    }
+}
+
+/// `Query<T>` whose rejections use the API error envelope (400 `invalid_spec`).
+pub struct ApiQuery<T>(pub T);
+
+impl<T, S> FromRequestParts<S> for ApiQuery<T>
+where
+    T: DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, AppError> {
+        Ok(Self(Query::<T>::from_request_parts(parts, state).await?.0))
+    }
+}
+
 impl From<sqlx::Error> for AppError {
     fn from(e: sqlx::Error) -> Self {
         tracing::error!(error = %e, "database error");
         Self::UpstreamUnavailable("database error".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejection_details_are_trimmed_and_capped() {
+        let wrapped =
+            "Failed to deserialize the JSON body into the target type: variant: unknown variant `neon` at line 1";
+        assert_eq!(clean_rejection(wrapped), "variant: unknown variant `neon` at line 1");
+        assert_eq!(
+            clean_rejection("Failed to deserialize query string: missing field `q`"),
+            "missing field `q`"
+        );
+        assert_eq!(clean_rejection("plain"), "plain");
+        let long = clean_rejection(&"x".repeat(1_000));
+        assert_eq!(long.chars().count(), MAX_DETAIL_CHARS + 3);
+        assert!(long.ends_with("..."));
+        assert_eq!(clean_rejection(&"é".repeat(300)).chars().count(), 300);
     }
 }
