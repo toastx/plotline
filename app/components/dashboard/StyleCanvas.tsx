@@ -1,14 +1,14 @@
 'use client';
-// Paper (3a), candle (3b) and hatch (3c) on the canvas: the designs of lib/charts/styles.tsx, with wheel zoom, drag pan and a crosshair.
+// Paper (3a), candle (3b), hatch (3c), margin (3d), lime (3e) and cobalt (3f) on the canvas: the designs of lib/charts/styles.tsx, with wheel zoom, drag pan and a crosshair.
 import { useEffect, useMemo, useRef } from 'react';
 import type { ChartData, ChartSpec } from '@plotline/types';
 import {
     ANCHOR_LABEL, RES_LABEL, accOf, buildModel, clusterTrades, domainOf, fmtAxis, fmtDay, fmtPct, fmtPctTick, fmtPrice, fmtSignedUsd, fmtSpan, fmtStamp,
-    lowerBound, mix, nearest, nice, onColor, paletteOf, priceParts, probe, seriesColors, timeTicks, type Model, type Part,
+    lowerBound, mix, nearest, nice, onColor, paletteOf, priceParts, probe, seriesColors, timeTicks, type Model, type Palette, type Part,
 } from '@/lib/charts/model';
 import { tri } from '@/lib/charts/directions';
-import { barsOf, fit, last, movAvg, place, type Mark } from '@/lib/charts/layout';
-import { HATCH, PAPER } from '@/lib/charts/styles';
+import { barsOf, drawdown, fit, last, movAvg, place, wrap, type Mark } from '@/lib/charts/layout';
+import { BLACK, COBALT, HATCH, LIME, MARGIN, PAPER, YELLOW, type Tone } from '@/lib/charts/styles';
 import { kit } from './canvasKit';
 import { fitY, useCanvasView, type Frame } from './useCanvasView';
 
@@ -19,29 +19,43 @@ type Geo = { x0: number; x1: number; y0: number; y1: number; lo: number; hi: num
 type Scene = ReturnType<typeof makeScene>;
 const Y_EASE = 14, MA_BARS = 7;
 
+type Look = { tone?: Tone; th?: Partial<Palette>; cols?: string[]; fonts?: Partial<Record<Role, string>> };
+type Faces = Record<'plex' | 'news' | 'archivo' | 'bric' | 'geist' | 'mono', string>;
+/** Per style: its tone (page, ink, line, tint), series colours and typefaces, as in lib/charts/styles.tsx. */
+const LOOKS: Record<string, (dark: boolean, f: Faces) => Look> = {
+    paper: (d, f) => { const t = PAPER[+d]; return { tone: t, cols: [t.line, t.muted, '#A8742C'], fonts: { sans: f.plex, num: f.plex, display: f.news } }; },
+    hatch: (d, f) => { const t = HATCH[+d]; return { tone: t, th: { pos: t.ink, neg: t.muted }, cols: [t.ink, mix(t.ink, t.bg, 0.35), mix(t.ink, t.bg, 0.55)], fonts: { sans: f.plex, num: f.plex, display: f.news } }; },
+    margin: (d, f) => { const t = MARGIN[+d]; return { tone: t, cols: [t.ink, t.muted, t.b], fonts: { sans: f.plex, num: f.plex, display: f.news } }; },
+    lime: (d, f) => { const t = LIME[+d]; return { tone: t, cols: d ? [t.line, '#FFFFFF', '#FF7A59'] : [t.ink, '#FFFFFF', '#4A5A12'], fonts: { sans: f.archivo, display: f.archivo } }; },
+    cobalt: (d, f) => { const t = COBALT[+d]; return { tone: t, cols: d ? ['#FFFFFF', YELLOW, '#FF9AB8'] : [t.line, '#D99A00', '#D6336C'], fonts: { sans: f.bric, display: f.bric } }; },
+};
+
 function makeScene(f: Frame, o: { m: Model; spec: ChartSpec; data: ChartData; wordmark: boolean; css: (n: string) => string; hover: number | null; lo: number; hi: number }) {
     const { ctx, W, H, a, b } = f, { m, spec, data, hover } = o, k = W / 800, dark = spec.theme.mode === 'dark';
     const { seg, box, dot, text, width } = kit(ctx);
-    const tone = spec.variant === 'paper' ? PAPER[+dark] : spec.variant === 'hatch' ? HATCH[+dark] : undefined;
+    const fam = (v: string, fb: string) => [o.css(v), fb].filter(Boolean).join(', ');
+    const faces = {
+        plex: fam('--font-plex', "'IBM Plex Sans', sans-serif"), news: fam('--font-newsreader', "'Newsreader', serif"), archivo: fam('--font-archivo', "'Archivo', sans-serif"),
+        bric: fam('--font-bricolage', "'Bricolage Grotesque', sans-serif"), geist: fam('--font-geist-sans', "'Geist', sans-serif"), mono: fam('--font-geist-mono', "'Geist Mono', monospace"),
+    };
+    const look = LOOKS[spec.variant]?.(dark, faces) ?? {}, tone = look.tone;
     const th = tone
-        ? { ...paletteOf(dark), bg: tone.bg, text: tone.ink, muted: tone.muted, dim: tone.muted, grid: tone.grid, border: tone.grid, surface: tone.soft, surface2: tone.bg, ...(spec.variant === 'hatch' && { pos: tone.ink, neg: tone.muted }) }
+        ? { ...paletteOf(dark), bg: tone.bg, text: tone.ink, muted: tone.muted, dim: tone.muted, grid: tone.grid, border: tone.grid, surface: tone.soft, surface2: tone.bg, ...look.th }
         : paletteOf(dark);
     const A = accOf(tone ? tone.line : spec.theme.series?.[0]?.color ?? spec.theme.accent, th.bg, dark);
-    const cols = !tone ? seriesColors(th, A.line).map((c, i) => { const custom = spec.theme.series?.[i]?.color; return custom ? accOf(custom, th.bg, dark).line : c; })
-        : spec.variant === 'paper' ? [tone.line, tone.muted, '#A8742C'] : [tone.ink, mix(tone.ink, tone.bg, 0.35), mix(tone.ink, tone.bg, 0.55)];
-    const fam = (v: string, fb: string) => [o.css(v), fb].filter(Boolean).join(', ');
-    const plex = fam('--font-plex', "'IBM Plex Sans', sans-serif"), geist = fam('--font-geist-sans', "'Geist', sans-serif");
-    const fonts: Record<Role, string> = tone ? { sans: plex, num: plex, display: fam('--font-newsreader', "'Newsreader', serif") }
-        : { sans: geist, num: fam('--font-geist-mono', "'Geist Mono', monospace"), display: geist };
+    const cols = look.cols ?? seriesColors(th, A.line).map((c, i) => { const custom = spec.theme.series?.[i]?.color; return custom ? accOf(custom, th.bg, dark).line : c; });
+    const fonts: Record<Role, string> = { sans: faces.geist, num: faces.mono, display: faces.geist, ...look.fonts };
     const F = (fs: number, role: Role, w = 400, italic = false) => `${italic ? 'italic ' : ''}${w} ${fs}px ${fonts[role]}`;
     const dashFor = (i: number, kk: number) => { const l = spec.theme.series?.[i]?.line; return l === 'solid' || (!l && !i) ? [] : [8 * kk, 5 * kk]; };
     const pctColor = (p: number) => (p >= 0 ? th.pos : th.neg);
     const subtitle = `${fmtSpan(m.t0, m.t1)} · ${RES_LABEL[data.resolution]}`;
 
-    const T = (x: number, y: number, s: string, fs: number, p: { w?: number; fill?: string; a?: Align; font?: Role; ls?: number; italic?: boolean } = {}) => {
+    const T = (x: number, y: number, s: string, fs: number, p: { w?: number; fill?: string; a?: Align; font?: Role; ls?: number; italic?: boolean; stretch?: CanvasFontStretch } = {}) => {
         ctx.letterSpacing = `${(p.ls ?? 0) * fs}px`;
+        ctx.fontStretch = p.stretch ?? 'normal';
         text(s, x, y, F(fs, p.font ?? 'sans', p.w, p.italic), p.fill ?? th.text, p.a === 'middle' ? 'center' : p.a ?? 'start');
         ctx.letterSpacing = '0px';
+        ctx.fontStretch = 'normal';
     };
     // Coloured runs with subscript parts for sub-cent prices (0.0₄101); returns the drawn width
     const R = (x: number, y: number, runs: Run[], fs: number, p: { a?: Align; font?: Role } = {}) => {
@@ -75,8 +89,10 @@ function makeScene(f: Frame, o: { m: Model; spec: ChartSpec; data: ChartData; wo
         xs: t => x0 + ((t - a) / (b - a)) * (x1 - x0), ys: v => y1 - ((v - o.lo) / (o.hi - o.lo)) * (y1 - y0),
     });
     // Points on a fixed index grid (multiples of the stride) so panning never changes which candles are sampled
-    const pts = (g: Geo, i: number, perPx: number) => {
-        const { t, y } = m.lines[i], lo = Math.max(0, lowerBound(t, a) - 1), hi = Math.min(t.length, lowerBound(t, b) + 1);
+    const pts = (g: Geo, i: number, perPx: number, ta = a, tb = b) => {
+        const { t, y } = m.lines[i], A0 = Math.max(a, ta), B0 = Math.min(b, tb);
+        if (B0 <= A0) return [];
+        const lo = Math.max(0, lowerBound(t, A0) - 1), hi = Math.min(t.length, lowerBound(t, B0) + 1);
         const step = Math.max(1, Math.ceil((hi - lo) / Math.max(8, Math.floor((g.x1 - g.x0) * perPx)))), idx: number[] = [];
         for (let j = lo - (lo % step); j < hi; j += step) idx.push(j);
         if (idx[idx.length - 1] !== hi - 1) idx.push(hi - 1);
@@ -105,8 +121,16 @@ function makeScene(f: Frame, o: { m: Model; spec: ChartSpec; data: ChartData; wo
             const x = g.xs(tk.t);
             if (x >= g.x0 + 18 * k && x <= g.x1 - 18 * k) T(x, (p.y ?? g.y1) + 16 * k, tk.label, 11 * k, { fill: th.muted, a: 'middle', font: p.font });
         });
-    const compare = (g: Geo, perPx: number) => {
-        for (let i = m.lines.length - 1; i >= 1; i--) stroke(pts(g, i, perPx), cols[i], 1.75 * k, dashFor(i, k));
+    const compare = (g: Geo, perPx: number, w = 1.75 * k) => {
+        for (let i = m.lines.length - 1; i >= 1; i--) stroke(pts(g, i, perPx), cols[i], w, dashFor(i, k));
+    };
+    /** Polygon between a polyline and the horizontal level `y`. */
+    const fillTo = (p: number[][], y: number, fill: string, alpha = 1) => {
+        if (p.length < 2) return;
+        ctx.beginPath();
+        p.forEach(([x, py], i) => (i ? ctx.lineTo(x, py) : ctx.moveTo(x, py)));
+        ctx.lineTo(last(p)[0], y); ctx.lineTo(p[0][0], y); ctx.closePath();
+        ctx.globalAlpha = alpha; ctx.fillStyle = fill; ctx.fill(); ctx.globalAlpha = 1;
     };
     // Wallet overlay: average buy line, buys as up-triangles under the line, sells as down-triangles above it
     const trades = (g: Geo) => {
@@ -125,14 +149,14 @@ function makeScene(f: Frame, o: { m: Model; spec: ChartSpec; data: ChartData; wo
         }
     };
     /** Annotations inside the view in time order, plus the anchor ("Shared" / "Published") flagged `acc`. */
-    const marks = (dated: boolean): Mark[] => [
-        ...(m.anchor ? [{ t: m.anchor.t, v: m.anchor.v, label: ANCHOR_LABEL[m.anchor.kind] + (dated ? ` · ${fmtDay(m.anchor.t)}` : ''), acc: true }] : []), ...m.events,
+    const marks = (dated: boolean, withAnchor = true): Mark[] => [
+        ...(withAnchor && m.anchor ? [{ t: m.anchor.t, v: m.anchor.v, label: ANCHOR_LABEL[m.anchor.kind] + (dated ? ` · ${fmtDay(m.anchor.t)}` : ''), acc: true }] : []), ...m.events,
     ].filter(e => e.t >= a && e.t <= b).sort((x, y) => x.t - y.t);
     // Event pills along a lane above the plot, shortened when they'd collide, dropped to a bare dot if still colliding
-    const pills = (g: Geo, laneY: number) => {
+    const pills = (g: Geo, laneY: number, withAnchor = true) => {
         const fs = 10.5 * k, font = F(fs, 'sans', 500), taken: number[][] = [];
         const fitLab = (lab: string, ex: number) => { const w = width(lab, font) + 16 * k, L = Math.min(ex - 8 * k, g.x1 - w); return { w, L, clash: taken.some(t => L < t[1] + 8 * k && L + w > t[0]) }; };
-        marks(false).forEach(e => {
+        marks(false, withAnchor).forEach(e => {
             const ex = g.xs(e.t), ey = g.ys(e.v);
             if (!inY(g, ey)) return;
             let lab = e.label, p = fitLab(lab, ex);
@@ -172,12 +196,12 @@ function makeScene(f: Frame, o: { m: Model; spec: ChartSpec; data: ChartData; wo
         R((P + xr) / 2, xr - P < 440 * k ? y - 18 * k : y, [...counts, ...pnl('Realized', w.realized), sep, ...pnl('Unrealized', w.unrealized)], 10.5 * k, { a: 'middle' });
     };
     // Crosshair + a dot per series + a table box
-    const tooltip = (g: Geo, rx: number) => {
+    const tooltip = (g: Geo, rx: number, cross = true) => {
         if (hover === null) return;
         const p = probe(m, hover), hx = g.xs(p.t), L0 = m.lines[0];
         if (hx < g.x0 || hx > g.x1) return;
         const hy = g.ys(L0.y[nearest(L0.t, p.t)]);
-        seg(hx, g.y0 - 6 * k, hx, g.y1, th.text, [], 0.3);
+        if (cross) seg(hx, g.y0 - 6 * k, hx, g.y1, th.text, [], 0.3);
         m.lines.forEach((l, i) => { const y = g.ys(l.y[nearest(l.t, p.t)]); if (inY(g, y)) dot(hx, y, (i ? 3.5 : 4.5) * k, i ? cols[i] : dark ? '#FFFFFF' : th.text, th.bg, 2 * k); });
         const sinceLabel = m.anchor ? `Since ${ANCHOR_LABEL[m.anchor.kind].toLowerCase()}` : 'Change';
         const rows: { dot?: string; lead: string; runs: Run[] }[] = m.pct
@@ -198,7 +222,7 @@ function makeScene(f: Frame, o: { m: Model; spec: ChartSpec; data: ChartData; wo
             R(tx + w - 12 * k, yy, r.runs, 11.5 * k, { a: 'end', font: 'num' });
         });
     };
-    return { ctx, W, H, k, a, b, dark, m, th, A, cols, spec, data, subtitle, seg, box, dot, width, T, R, F, stroke, frame, clip, geo, pts, inY, yAxis, xAxis, compare, trades, marks, pills, legend, foot, tooltip, dashFor, hover };
+    return { ctx, W, H, k, a, b, dark, m, th, A, cols, spec, data, subtitle, seg, box, dot, width, T, R, F, stroke, frame, clip, geo, pts, inY, yAxis, xAxis, compare, fillTo, trades, marks, pills, legend, foot, tooltip, dashFor, hover, u: (k * 2) / 3, lastPrice: data.stats.last, sinceStat: data.stats.since_anchor_pct ?? data.stats.change_pct, sinceLabel: m.anchor ? `Since ${ANCHOR_LABEL[m.anchor.kind].toLowerCase()}` : 'Change' };
 }
 
 // ---------- paper: serif headline, one navy line on warm paper, the period after the anchor shaded ----------
@@ -381,11 +405,136 @@ const hatch = (S: Scene) => {
     S.foot(P);
 };
 
+// ---------- margin: drawdown and recovery shaded in two tones against their reference levels, explained in a margin column ----------
+const margin = (S: Scene) => {
+    const { m, th, k, W, H, T, spec, seg, dot } = S, t = MARGIN[+S.dark], P = 28 * k, mw = 196 * k, x1 = W - P - mw, y0 = P + 58 * k, y1 = H - P - 34 * k, L = m.lines[0];
+    S.frame();
+    T(P, P + 8 * k, spec.title, fit(spec.title, 20 * k, W - 2 * P), { w: 700, font: 'display' });
+    T(P, P + 34 * k, S.subtitle, 12.5 * k, { fill: th.muted });
+    const g = S.geo(P, x1, y0 + 68 * k, y1 - 6 * k, 'right', P - 6 * k, 0), dd = drawdown(L.c);
+    S.yAxis(g, { rule: { dash: [] }, dy: -8 * k, badge: false });
+    seg(P, y1, x1, y1, th.text);
+    S.xAxis(g);
+    const D = dd && { pk: dd.peak, tr: dd.trough, xp: g.xs(L.t[dd.peak]), xt: g.xs(L.t[dd.trough]), yp: g.ys(L.y[dd.peak]), yt: g.ys(L.y[dd.trough]) };
+    S.clip(g, () => {
+        S.compare(g, 1);
+        if (D) {
+            S.fillTo(S.pts(g, 0, 1, L.t[D.pk], L.t[D.tr]), D.yp, t.a, 0.16);
+            S.fillTo(S.pts(g, 0, 1, L.t[D.tr], last(L.t)), D.yt, t.b, 0.14);
+            seg(D.xp, D.yp, D.xt + 30 * k, D.yp, t.a, [2 * k, 3 * k], 1, 1.25 * k);
+            seg(D.xt - 10 * k, D.yt, x1, D.yt, t.b, [2 * k, 3 * k], 1, 1.25 * k);
+        }
+        S.stroke(S.pts(g, 0, 1), th.text, 2 * k, S.dashFor(0, k));
+    });
+    if (D && S.inY(g, D.yp) && S.inY(g, D.yt)) {
+        const { pk, tr, xp, xt, yp, yt } = D, ri = Math.round(tr + (L.t.length - 1 - tr) * 0.62), yr = g.ys(L.y[ri]);
+        const lx = Math.min(g.x1 - 50 * k, Math.max(g.x0 + 50 * k, (xp + xt) / 2)), rx = Math.min(g.x1 - 45 * k, Math.max(g.x0 + 45 * k, g.xs(L.t[ri])));
+        const ry = yt - yr > 44 * k ? (yt + yr) / 2 : yr - 44 * k;   // a thin band puts the label above the line
+        T(lx, yp - 34 * k, fmtPct((L.c[tr] / L.c[pk] - 1) * 100), 20 * k, { w: 700, fill: t.a, a: 'middle', font: 'display' });
+        T(lx, yp - 15 * k, 'drawdown', 11.5 * k, { fill: t.a, a: 'middle' });
+        T(rx, ry - 8 * k, fmtPct((last(L.c) / L.c[tr] - 1) * 100), 20 * k, { w: 700, fill: t.b, a: 'middle', font: 'display' });
+        T(rx, ry + 12 * k, 'recovery', 11.5 * k, { fill: t.b, a: 'middle' });
+        if (xp >= g.x0 && xp <= g.x1) dot(xp, yp, 4 * k, t.a);
+        if (xt >= g.x0 && xt <= g.x1) dot(xt, yt, 4 * k, th.text);
+    }
+    const xe = g.xs(last(L.t));
+    if (xe <= g.x1 + 1 && S.inY(g, g.ys(last(L.y)))) dot(xe, g.ys(last(L.y)), 4 * k, t.b);
+    S.pills(g, y0);
+    S.trades(g);
+    const mx = x1 + 24 * k, note = (title: string, color: string, body: string, y: number) => {
+        T(mx, y, title, 15 * k, { w: 700, fill: color, font: 'display' });
+        wrap(body, Math.floor((mw - 30 * k) / (6 * k))).forEach((line, i) => T(mx, y + (22 + i * 18) * k, line, 12 * k));
+    };
+    seg(mx - 12 * k, y0, mx - 12 * k, y1, th.grid);
+    if (dd) {
+        note('Drawdown', t.a, 'Fall from the high to the low, as a share of the high.', y0 + 8 * k);
+        note('Recovery', t.b, 'Rise from the low to the latest price, as a share of the low.', y0 + 110 * k);
+    } else note('No drawdown', t.a, 'The price never fell back from a high in this range.', y0 + 8 * k);
+    S.tooltip(g, 4 * k);
+    S.foot(P);
+};
+
+// ---------- lime: the percentage is the picture; the chart is a full-bleed band along the bottom ----------
+const lime = (S: Scene) => {
+    const { m, th, A, W, H, T, R, spec, seg, box, dot, u } = S, P = 50 * u, a = m.anchor, x1 = W - 60 * u, ybot = H - 90 * u;
+    S.frame();
+    const names = m.lines.map(l => l.label).join(' vs ');
+    T(P, 72 * u, names, fit(names, 34 * u, W * 0.5), { w: 800 });
+    T(W - P, 72 * u, a ? `${S.sinceLabel.toUpperCase()} ${fmtDay(a.t).toUpperCase()}` : S.subtitle.toUpperCase(), 22 * u, { w: 700, fill: th.muted, a: 'end', ls: 0.08 });
+    T(P, H * 0.31, fmtPct(S.sinceStat), 220 * u, { w: 900, font: 'display', fill: A.line, ls: -0.02, stretch: 'extra-condensed' });
+    R(P + 6 * u, H * 0.47, [{ p: priceParts(S.lastPrice), w: 500 }], 38 * u, { font: 'num' });
+
+    const g = S.geo(0, x1, H * 0.58, ybot, 'right', x1, 0), main = S.pts(g, 0, 1), at = a && { x: g.xs(a.t), y: g.ys(a.v) };
+    S.clip(g, () => S.fillTo(main, H, th.surface), true);
+    S.clip(g, () => {
+        S.compare(g, 1, 4 * u);
+        S.stroke(main, A.line, 7 * u, S.dashFor(0, u));
+        if (at) seg(at.x, at.y + 14 * u, at.x, ybot, th.text, [6 * u, 6 * u], 0.6, 2 * u);
+    });
+    if (a && at && at.x >= g.x0 && at.x <= g.x1 && S.inY(g, at.y)) {
+        const { x: px, y: py } = at;
+        const label = ANCHOR_LABEL[a.kind].toUpperCase(), w = S.width(label, S.F(20 * u, 'sans', 800)) + 40 * u;
+        box(px - w / 2, py - 74 * u, w, 40 * u, 20 * u, th.text);
+        T(px, py - 54 * u, label, 20 * u, { w: 800, fill: th.bg, a: 'middle', ls: 0.06 });
+        dot(px, py, 8 * u, th.text, th.bg, 3 * u);
+    }
+    const ye = g.ys(last(m.lines[0].y)), xe = g.xs(last(m.lines[0].t));
+    if (xe <= x1 + 1 && S.inY(g, ye)) dot(xe, ye, 11 * u, A.line, th.bg, 4 * u);
+    S.pills(g, H * 0.52, false);
+    S.trades(g);
+    S.tooltip(g, 12 * S.k, false);
+    S.foot(34 * u);
+};
+
+// ---------- cobalt: cobalt field, one white line, tilted sticker labels ----------
+const cobalt = (S: Scene) => {
+    const { m, th, A, W, H, T, spec, seg, box, dot, ctx, u } = S, t = COBALT[+S.dark], P = 60 * u, x1 = W - 190 * u, g = S.geo(P, x1, 190 * u, H - 104 * u, 'right', x1, 0);
+    S.frame();
+    T(P, 84 * u, spec.title, fit(spec.title, 50 * u, W - 2 * P - (m.lines.length > 1 ? 220 * u : 0)), { w: 800, font: 'display', ls: -0.02 });
+    if (m.lines.length > 1) S.legend(W - P, 84 * u, 18 * u);
+    const main = S.pts(g, 0, 1);
+    S.clip(g, () => {
+        S.fillTo(main, g.y1, th.surface);
+        S.compare(g, 1, 3.5 * u);
+        S.stroke(main, A.line, 6 * u, S.dashFor(0, u));
+    });
+    seg(P, g.y1, x1, g.y1, th.grid, [], 1, 2 * u);
+    S.xAxis(g);
+
+    const taken: number[][] = [], hh = 48 * u;
+    for (const e of S.marks(true)) {
+        const x = g.xs(e.t), y = g.ys(e.v), w = S.width(e.label, S.F(24 * u, 'sans', 700)) + 34 * u, sx = Math.max(P, Math.min(x + 24 * u - w, x1 - w));
+        if (!S.inY(g, y)) continue;
+        let sy = y - 96 * u;
+        while (taken.some(([l, r, top]) => sx < r && sx + w > l && Math.abs(sy - top) < hh + 8 * u) && sy > g.y0 - 60 * u) sy -= hh + 8 * u;
+        taken.push([sx, sx + w, sy]);
+        const color = e.acc ? '#FFFFFF' : YELLOW;
+        seg(x, y - 10 * u, x, sy + hh, BLACK, [], 1, 3 * u);
+        ctx.save();
+        ctx.translate(sx + w / 2, sy + hh / 2); ctx.rotate((-4 * Math.PI) / 180); ctx.translate(-(sx + w / 2), -(sy + hh / 2));
+        box(sx, sy, w, hh, 12 * u, color, BLACK, 3 * u);
+        T(sx + w / 2, sy + hh / 2, e.label, 24 * u, { w: 700, fill: BLACK, a: 'middle' });
+        ctx.restore();
+        dot(x, y, 9 * u, color, BLACK, 3 * u);
+    }
+    const ye = g.ys(last(m.lines[0].y)), xe = g.xs(last(m.lines[0].t)), pct = fmtPct(S.sinceStat), hot = S.dark ? YELLOW : t.line;
+    if (xe <= x1 + 1 && S.inY(g, ye)) {
+        dot(xe, ye, 12 * u, hot, S.dark ? BLACK : t.bg, 3 * u);
+        T(xe + 20 * u, ye, pct, fit(pct, 44 * u, W - x1 - 30 * u), { w: 800, font: 'display', fill: hot });
+    }
+    S.trades(g);
+    S.tooltip(g, 12 * S.k);
+    S.foot(26 * u);
+};
+
 // Plot x range, and plot top, bottom and time-axis start (candle's bottom moves up with a volume pane), in px
 const STYLE: Record<string, { x: (W: number, k: number) => [number, number]; y: (H: number, k: number, vol: boolean) => [number, number, number]; paint: (S: Scene) => void }> = {
     paper: { x: (W, k) => [28 * k, W - 98 * k], y: (H, k) => [142 * k, H - 72 * k, H - 68 * k], paint: paper },
     candle: { x: (W, k) => [26 * k, W - 100 * k], y: (H, k, vol) => [106 * k, H - (vol ? 134 : 62) * k, H - 62 * k], paint: candle },
     hatch: { x: (W, k) => [84 * k, W - 34 * k], y: (H, k) => [124 * k, H - 116 * k, H - 112 * k], paint: hatch },
+    margin: { x: (W, k) => [28 * k, W - 224 * k], y: (H, k) => [154 * k, H - 68 * k, H - 62 * k], paint: margin },
+    lime: { x: (W, k) => [0, W - 40 * k], y: H => [H * 0.58, H - 60 * (2 / 3) * 1, H - 60 * (2 / 3) * 1], paint: lime },
+    cobalt: { x: (W, k) => [(40 * k), W - (380 / 3) * k], y: (H, k) => [(380 / 3) * k, H - (208 / 3) * k, H - (208 / 3) * k], paint: cobalt },
 };
 
 export default function StyleCanvas({ spec, data, wordmark = false, hoverT, onPlotClick, fill = false }: {

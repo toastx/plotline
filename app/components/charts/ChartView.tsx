@@ -7,10 +7,10 @@ import StyleCanvas from '@/components/dashboard/StyleCanvas';
 import { EMBED } from '@/lib/charts/directions';
 import { PLOTLINE_VARIANTS } from '@/lib/charts/styles';
 
-const CANVAS_STYLES: ReadonlySet<string> = new Set(['paper', 'candle', 'hatch']);
+const CANVAS_STYLES: ReadonlySet<string> = new Set(['paper', 'candle', 'hatch', 'margin', 'lime', 'cobalt']);
 
 /**
- * The product chart for a spec: the zoomable canvas charts for heat, hairline, report, paper, candle and hatch,
+ * The product chart for a spec: the zoomable canvas charts for heat, hairline, report, paper, candle, hatch, margin, lime and cobalt,
  * the registry's SVG styles for the rest. Those draw their own title, footer and wordmark, so the props that only shape
  * the canvas chart's chrome (toolbar, readouts, plot height, tag) don't apply to them.
  */

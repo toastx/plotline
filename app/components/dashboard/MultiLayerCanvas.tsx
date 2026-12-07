@@ -4,7 +4,7 @@
 import { ChartSpline, Download, Sparkles, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChartData, ChartSpec } from '@plotline/types';
-import { buildModel, fmtDay, fmtPct, fmtSignedUsd, lowerBound, partsText } from '@/lib/charts/model';
+import { buildModel, fmtAxis, fmtDay, fmtPct, fmtSignedUsd, lowerBound, nice, partsText } from '@/lib/charts/model';
 import {
     PAD, geometry, hoverAt, overlays, pctOf, rangeFrom, tooltipPos, visibleRanges, walletLine, windowLines,
 } from '@/lib/charts/plotline';
@@ -121,6 +121,10 @@ export default function MultiLayerCanvas({
         const hair = css('--border-hairline'), dim = css('--text-tertiary'), bg = css('--bg-canvas'), ink = css('--text-primary');
         const pos = css('--positive'), neg = css('--negative'), surf = css('--surface-3');
         const sans = css('--font-sans'), mono = css('--font-mono');
+        // Price axis of the focused series: round prices, placed on the % scale the lines are drawn in
+        const base = lines[activeIdx].c[0], slope = g.y(1) - g.y(0), priceAt = (py: number) => base * (1 + (py - g.y(0)) / slope / 100);
+        const [pa, pb] = [priceAt(PAD.t), priceAt(H - PAD.b)], nt = nice(Math.min(pa, pb), Math.max(pa, pb), 4);
+        const yTicks = nt.t.map(p => ({ top: g.y((p / base - 1) * 100), label: partsText(fmtAxis(p, nt.step)) }));
         const colors = lines.map(l => col(l.color)), main = colors[activeIdx];
         const w = variant === 'report' ? 2.75 : variant === 'heat' ? 2.25 : 2.5;
         const heat = variant === 'heat' && activeIdx === 0;
@@ -139,7 +143,7 @@ export default function MultiLayerCanvas({
             seg(g.l, g.bottom, g.r, g.bottom, hair);
             g.xTicks.forEach(x => seg(x.left, g.top, x.left, g.bottom, hair, [3, 3]));
         }
-        if (variant !== 'hairline') g.yTicks.forEach(y => seg(g.l, y.top, g.r, y.top, hair, [2, 4]));
+        if (variant !== 'hairline') yTicks.forEach(y => seg(g.l, y.top, g.r, y.top, hair, [2, 4]));
         seg(g.l, g.zeroY, g.r, g.zeroY, dim, [2, 4], 0.35);
 
         ctx.save();
@@ -189,7 +193,7 @@ export default function MultiLayerCanvas({
         });
         ctx.restore();
 
-        g.yTicks.forEach(y => text(y.label, 0, y.top, `400 12px ${mono}`, dim));
+        yTicks.forEach(y => text(y.label, 0, y.top, `400 12px ${mono}`, dim));
         g.xTicks.forEach(x => text(x.label, x.left, H - 8, `400 12px ${mono}`, dim, 'center'));
         const pillFont = `500 12px ${sans}`;
         o.events.forEach(e => {
