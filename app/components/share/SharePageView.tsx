@@ -2,7 +2,7 @@
 
 import { MapPin, Quote, Repeat2, Sparkles } from 'lucide-react';
 import type { ChartData, ChartSpec } from '@plotline/types';
-import PlotlineChart from '@/components/charts/PlotlineChart';
+import ChartView from '@/components/charts/ChartView';
 import { Button } from '@/components/ui/core';
 import { fmtDay, fmtPct, fmtPrice } from '@/lib/charts/model';
 
@@ -36,7 +36,7 @@ export default function SharePageView({ id, spec, data, wordmark }: { id: string
                             <span className="ui-mono" style={{ color: 'var(--text-tertiary)' }}>live</span>
                         </div>
                     </div>
-                    <PlotlineChart spec={spec} data={data} chartId={id} wordmark={wordmark} showTitle={false} transparent plotHeight={330} />
+                    <ChartView spec={spec} data={data} chartId={id} wordmark={wordmark} showTitle={false} transparent plotHeight={330} />
                 </div>
                 {spec.prompt && (
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 20, padding: '12px 12px 12px 28px', borderRadius: 9999, background: 'var(--surface-2)', flexWrap: 'wrap' }}>

@@ -3,7 +3,12 @@ import { getChartData, getChart } from "@/lib/api";
 
 export const instant = false;
 
+const DEMOS = ["demo", "demo-wallet"];
+
 export default async function Directions() {
-  const [{ spec }, data] = await Promise.all([getChart("demo"), getChartData("demo")]);
-  return <DirectionsGallery spec={spec} data={data} />;
+  const demos = await Promise.all(DEMOS.map(async id => {
+    const [{ spec }, data] = await Promise.all([getChart(id), getChartData(id)]);
+    return { id, spec, data };
+  }));
+  return <DirectionsGallery demos={demos} />;
 }

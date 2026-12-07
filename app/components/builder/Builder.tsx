@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Clock, Info, Share2 } from 'lucide-react';
 import type { ChartData, ChartSpec, PreviewResponse, SeriesSpec } from '@plotline/types';
-import PlotlineChart from '@/components/charts/PlotlineChart';
+import ChartView from '@/components/charts/ChartView';
 import SiteHeader from '@/components/site/SiteHeader';
 import { Button, Chip, TokenLogo } from '@/components/ui/core';
 import { PromptInput } from '@/components/ui/forms';
@@ -335,12 +335,6 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
 
     // ---------- view ----------
     const chartSpec = useMemo(() => (shown && spec ? { ...shown.spec, variant: spec.variant, theme: spec.theme, title: spec.title } : shown?.spec), [shown, spec?.variant, spec?.theme, spec?.title]); // eslint-disable-line react-hooks/exhaustive-deps
-    const miniColor = spec?.theme.accent && spec.theme.accent.toUpperCase() !== '#4ADE80' ? spec.theme.accent : '#758BFD';
-    const miniSeries = useMemo(() => {
-        const c = shown?.data.series[0]?.candles ?? [];
-        const step = Math.max(1, Math.floor(c.length / 40));
-        return [{ name: 'a', values: c.filter((_, i) => i % step === 0).map(k => k[4]), color: miniColor }];
-    }, [shown, miniColor]);
     const tickers = useMemo(() => [...(spec?.series.map(s => s.label) ?? []), ...fixes.map(f => f.options[f.chosen].label)], [spec, fixes]);
     const marks = useMemo(() => fixes.map(f => ({ from: f.from, to: f.options[f.chosen].label })), [fixes]);
     const guess = useMemo(() => tokensIn(typed).slice(0, MAX_SERIES).map(t => t.text.replace(/^\$/, '').toUpperCase()), [typed]);
@@ -427,7 +421,7 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
                     <div style={{ position: 'relative' }}>
                         <div className={skelOut ? 'bld-arrive' : undefined} data-in={chartIn || undefined}>
                             <div style={{ opacity: down ? 0.3 : loading ? 0.6 : 1, transition: 'opacity var(--dur-state)' }}>
-                                <PlotlineChart spec={chartSpec} data={shown.data} wordmark plotHeight={430} tag={suggested ? 'Suggested' : undefined} subtitle={suggested ? 'last 90 days' : undefined}
+                                <ChartView spec={chartSpec} data={shown.data} wordmark plotHeight={430} tag={suggested ? 'Suggested' : undefined} subtitle={suggested ? 'last 90 days' : undefined}
                                     animateIn={skelOut} hoverHint="Click to add an annotation" onPlotClick={onPlotClick} />
                             </div>
                         </div>
@@ -444,7 +438,7 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
 
                 {spec && !thinking && (
                     <div style={{ animation: 'pl-lnd-in var(--dur-xfade) var(--ease-enter) both' }}>
-                        <SpecChips spec={spec} edit={edit} open={open} setOpen={setOpen} miniSeries={miniSeries} maxNote={maxNote} onMaxNote={setMaxNote} />
+                        <SpecChips spec={spec} edit={edit} open={open} setOpen={setOpen} preview={chartSpec && shown ? { spec: chartSpec, data: shown.data } : undefined} maxNote={maxNote} onMaxNote={setMaxNote} />
                     </div>
                 )}
                 {warnings.length > 0 && (
