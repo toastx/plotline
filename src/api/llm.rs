@@ -211,7 +211,7 @@ mod tests {
         let s: LlmSpec = serde_json::from_str(
             r#"{"tokens":["BONK"],"from":"2026-10-03","to":null,
                 "anchor":{"at":"2026-10-03T15:00:00Z","kind":"called"},
-                "annotations":[{"at":"2026-10-25","label":"Coinbase listing","short":"Coinbase"}],
+                "annotations":[{"at":"2026-10-25","label":"Mainnet launch","short":"Mainnet"}],
                 "variant":null,"theme":"light","title":"Bonk"}"#,
         )
         .expect("llm output");

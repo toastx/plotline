@@ -32,21 +32,23 @@ export function ShareRow({ icon: Icon, format, platforms, action = 'Copy', actio
     );
 }
 
-/** My-charts card: 16:9 preview, title, date and an optional "Called" badge; hover reveals Re-share. */
+/** My-charts card: 16:9 preview, title, date, optional badge and a Re-share action. */
 export function ThumbnailCard({ title, date, badge, preview, href, onReshare, ratio }: { title: string; date: string; badge?: string; preview: ReactNode; href: string; onReshare?: () => void; /** CSS aspect-ratio of the preview frame (default 16 / 9). */ ratio?: string }) {
     return (
         <div className="ui-thumb">
             <div className="ui-thumb-frame" style={ratio ? { aspectRatio: ratio } : undefined}>
                 {preview}
                 <Link href={href} aria-label={title} style={{ position: 'absolute', inset: 0 }} />
-                {onReshare && <Button variant="primary" size="sm" icon={Repeat2} className="ui-thumb-act" onClick={onReshare}>Re-share</Button>}
             </div>
-            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
                     <span style={{ font: '500 14px/20px var(--font-sans)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</span>
                     <span className="ui-mono" style={{ color: 'var(--text-tertiary)' }}>{date}</span>
                 </div>
-                {badge && <Badge tone="highlight">{badge}</Badge>}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                    {badge && <Badge tone="highlight">{badge}</Badge>}
+                    {onReshare && <Button variant="secondary" size="sm" icon={Repeat2} onClick={onReshare}>Re-share</Button>}
+                </div>
             </div>
         </div>
     );

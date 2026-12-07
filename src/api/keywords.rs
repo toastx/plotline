@@ -2,7 +2,7 @@
 //!
 //! Understands `$TICKER` and mints, bare ALL-CAPS tickers, `A vs B`, `since <date>`,
 //! `last N days|weeks|months|years`, `YTD`, `dark|light` and a style word. It never invents
-//! annotations: "mark the Coinbase listing" is ignored.
+//! annotations: "mark the mainnet launch" is ignored.
 
 use chrono::{DateTime, Datelike, Duration, Months, NaiveDate, Utc};
 
@@ -241,7 +241,7 @@ mod tests {
     fn hero_sentences() {
         let cases = [
             (
-                "BONK vs WIF since October, mark the Coinbase listing",
+                "BONK vs WIF since October, mark the mainnet launch",
                 vec!["BONK", "WIF"],
                 "2026-10-01",
             ),

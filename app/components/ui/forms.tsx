@@ -7,7 +7,7 @@ import './ui.css';
 export type PromptMark = { from: string; to: string };
 
 /** Sentence input. Names in `tickers` get the soft highlight pill; `marks` show a typo underlined with its "→ BONK" correction. */
-export function PromptInput({ value, onChange, onSubmit, tickers = [], marks = [], placeholder = 'BONK vs WIF since October, mark the Coinbase listing', disabled, autoFocus, style, ariaLabel = 'Describe your chart', formRef }: {
+export function PromptInput({ value, onChange, onSubmit, tickers = [], marks = [], placeholder = 'BONK vs WIF since October', disabled, autoFocus, style, ariaLabel = 'Describe your chart', formRef }: {
     value: string;
     onChange?: (v: string) => void;
     onSubmit?: (v: string) => void;
@@ -70,21 +70,22 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
 
 const SWATCHES = ['#758BFD', '#AEB8FE', '#FF8600', '#4CE0B3', '#FF6B8E', '#27187E'];
 /** Swatches + hex field; only a valid #RRGGBB is committed. */
-export function AccentPicker({ value, onChange }: { value: string; onChange: (hex: string) => void }) {
+export function AccentPicker({ value, onChange, compact }: { value: string; onChange: (hex: string) => void; compact?: boolean }) {
     const [hex, setHex] = useState(value);
     useEffect(() => setHex(value), [value]);
+    const sz = compact ? 28 : 32;
     return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'flex', gap: 10 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? 8 : 12 }}>
+            <div style={{ display: 'flex', gap: compact ? 8 : 10, justifyContent: compact ? 'space-between' : undefined }}>
                 {SWATCHES.map(c => (
                     <button key={c} type="button" aria-label={c} onClick={() => onChange(c)}
-                        style={{ width: 32, height: 32, borderRadius: 999, background: c, cursor: 'pointer', border: '1px solid var(--border-hairline)', boxShadow: c.toUpperCase() === value.toUpperCase() ? '0 0 0 2px var(--surface-3), 0 0 0 4px var(--text-primary)' : 'none' }} />
+                        style={{ width: sz, height: sz, borderRadius: 999, background: c, cursor: 'pointer', border: '1px solid var(--border-hairline)', boxShadow: c.toUpperCase() === value.toUpperCase() ? '0 0 0 2px var(--surface-3), 0 0 0 4px var(--text-primary)' : 'none' }} />
                 ))}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 40, padding: '0 14px', borderRadius: 'var(--radius-pill)', border: '1px solid var(--border-hairline)', background: 'var(--surface-1)' }}>
-                <span style={{ width: 16, height: 16, borderRadius: 99, background: value }} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: compact ? 34 : 40, padding: '0 14px', borderRadius: 'var(--radius-pill)', border: '1px solid var(--border-hairline)', background: 'var(--surface-1)' }}>
+                <span style={{ width: compact ? 14 : 16, height: compact ? 14 : 16, borderRadius: 99, background: value }} />
                 <input aria-label="Hex colour" value={hex} onChange={e => { setHex(e.target.value); if (/^#[0-9a-f]{6}$/i.test(e.target.value)) onChange(e.target.value.toUpperCase()); }}
-                    style={{ flex: 1, minWidth: 0, border: 0, outline: 0, background: 'transparent', color: 'var(--text-primary)', font: '400 14px/20px var(--font-mono)', textTransform: 'uppercase' }} />
+                    style={{ flex: 1, minWidth: 0, border: 0, outline: 0, background: 'transparent', color: 'var(--text-primary)', font: `400 ${compact ? 13 : 14}px/20px var(--font-mono)`, textTransform: 'uppercase' }} />
             </div>
         </div>
     );

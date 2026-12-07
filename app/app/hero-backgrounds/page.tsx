@@ -32,7 +32,7 @@ export default function HeroBackgrounds() {
               </header>
               <div style={{ position: "relative", flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 40, paddingBottom: 72 }}>
                 <h2 style={{ margin: 0, maxWidth: 900, textAlign: "center", font: "400 clamp(40px, 6.6vw, 96px)/1.04 var(--font-sans)", letterSpacing: "-0.025em" }}>One sentence. Live crypto charts.</h2>
-                <div style={{ width: 640, maxWidth: "90%" }}><PromptInput value="" placeholder="BONK vs WIF since Oct 3, mark the Coinbase listing" /></div>
+                <div style={{ width: 640, maxWidth: "90%" }}><PromptInput value="" placeholder="BONK vs WIF since Oct 3" /></div>
               </div>
             </div>
           </section>

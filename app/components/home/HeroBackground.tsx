@@ -1,4 +1,4 @@
-import { FileText, MapPin, TrendingUp } from 'lucide-react';
+import { FileText, TrendingUp } from 'lucide-react';
 import { LineChart, walk } from '@/components/ui/LineChart';
 
 function rng(seed: number) { let s = seed; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
@@ -84,7 +84,6 @@ function Fragments() {
                 <LineChart series={frag(7, 227, 30, '#AB9FF2')} variant="heat" width={218} height={64} />
             </div>
             <div style={{ ...pill, left: 120, top: 150, height: 44, padding: '0 20px', background: '#FFFFFF', border: '1px solid rgba(60,49,91,.12)', font: '500 16px/20px var(--font-sans)', color: '#16795C', transform: 'rotate(-2deg)' }}><TrendingUp size={18} />+227% since shared</div>
-            <div style={{ ...pill, left: 330, top: 88, height: 26, padding: '0 10px', background: '#E2DFFE', font: '500 12px/16px var(--font-sans)', color: '#3C315B', opacity: 0.7 }}><MapPin size={12} />Coinbase listing</div>
             <div style={{ position: 'absolute', right: 150, top: 650, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, padding: '12px 22px', borderRadius: 14, border: '1.5px dashed #3C315B', color: '#3C315B', transform: 'rotate(-4deg)', background: '#F5F2FF' }}>
                 <span style={{ font: '500 11px/14px var(--font-sans)', letterSpacing: 1.2, textTransform: 'uppercase' }}>Shared</span>
                 <span style={{ font: '400 18px/24px var(--font-mono)' }}>at $0.0000214</span>

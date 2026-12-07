@@ -10,6 +10,7 @@ import { SignInPopover } from '@/components/ui/overlays';
 import { ThumbnailCard, UsageMeter } from '@/components/ui/share';
 import { useAccount, useSignIn } from '@/lib/account';
 import { LOGIN_CONFIGURED } from '@/lib/auth';
+import { fmtPrice } from '@/lib/charts/model';
 import { ApiFailure, isAbort, listCharts } from '@/lib/client-api';
 
 /** `/charts`: the signed-in user's charts, newest first, 20 at a time. Hover a card to re-share it. */
@@ -38,7 +39,35 @@ export default function MyChartsView() {
         return () => ac.abort();
     }, [auth.status, load]);
 
-    const openShare = (c: ChartListItem) => setReshare({ id: c.id, url: new URL(`/c/${c.id}`, location.origin).href, anchor_price: null, title: c.title, remembered: false });
+    const openShare = (c: ChartListItem) => {
+        const url = new URL(`/c/${c.id}`, location.origin).href;
+        const initialAt = Date.parse(c.anchor_at ?? c.created_at) / 1000;
+        setReshare({
+            id: c.id,
+            url,
+            anchor_price: c.anchor_price ?? null,
+            title: c.title,
+            remembered: c.anchor_price !== undefined && c.anchor_price !== null,
+            at: Number.isFinite(initialAt) ? initialAt : undefined,
+        });
+        // If the list response omitted anchor metadata, fetch the saved chart's locked price & date read-only
+        if (c.anchor_price === undefined) {
+            fetch(`/api/charts/${encodeURIComponent(c.id)}`)
+                .then(r => (r.ok ? r.json() as Promise<{ anchor_price: number | null; anchor_at: string; title: string }> : null))
+                .then(d => {
+                    if (!d) return;
+                    const at = Date.parse(d.anchor_at) / 1000;
+                    setReshare(prev => (prev && prev.id === c.id ? {
+                        ...prev,
+                        title: d.title || prev.title,
+                        anchor_price: d.anchor_price,
+                        remembered: d.anchor_price !== null,
+                        at: Number.isFinite(at) ? at : prev.at,
+                    } : prev));
+                })
+                .catch(() => undefined);
+        }
+    };
 
     return (
         <div style={{ minHeight: '100vh', background: 'var(--bg-tint)', color: 'var(--text-primary)' }}>
@@ -68,7 +97,9 @@ export default function MyChartsView() {
                         )}
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '48px 24px' }}>
                             {items.map(c => (
-                                <ThumbnailCard key={c.id} title={c.title} date={c.created_at.slice(0, 10)} href={`/c/${c.id}`} ratio="1200 / 630" onReshare={() => openShare(c)}
+                                <ThumbnailCard key={c.id} title={c.title}
+                                    date={c.anchor_price != null ? `${c.created_at.slice(0, 10)} · Shared at ${fmtPrice(c.anchor_price)}` : c.created_at.slice(0, 10)}
+                                    href={`/c/${c.id}`} ratio="1200 / 630" onReshare={() => openShare(c)}
                                     // eslint-disable-next-line @next/next/no-img-element
                                     preview={<img src={`/api/render/${encodeURIComponent(c.id)}?size=card`} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />} />
                             ))}

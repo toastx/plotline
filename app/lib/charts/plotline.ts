@@ -1,10 +1,42 @@
 // Geometry for the "Plotline" chart style (Claude Design: PlotlineChart.dc.html). Every series is drawn as
 // % change from its first close in the visible window, placed by time. Pure, so it runs under `node --test`.
+import type { LineStyle, Theme } from '@plotline/types';
 import { fmtDay, fmtPct, fmtPctTick, fmtPrice, lowerBound, nearest, partsText, splitPrice, thin, timeTicks, type Model } from './model.ts';
 
-/** Series 1 cornflower, 2 accent ink, 3 orange (design tokens; the dash pattern tells them apart too). */
-// ponytail: fixed design palette, spec.theme.accent is ignored by this style; map it to series 1 once the accent picker offers on-palette swatches
-export const SERIES_COLORS = ['#758BFD', 'var(--accent-ink)', '#FF8600'];
+/** Series 1 cornflower, 2 orange, 3 accent ink (design tokens; the dash pattern tells them apart too). */
+export const SERIES_COLORS = ['#758BFD', '#FF8600', 'var(--accent-ink)'];
+const LEGACY_DEFAULT_ACCENT = '#4ADE80';
+
+/** Ordered series colors anchored by `accent` (falling back to cornflower for unset or legacy default). */
+export function resolveSeriesColors(accent?: string): string[] {
+    const primary = accent && accent.toUpperCase() !== LEGACY_DEFAULT_ACCENT ? accent : SERIES_COLORS[0];
+    return [primary, ...SERIES_COLORS.filter(c => c.toUpperCase() !== primary.toUpperCase())];
+}
+
+/** Per-series color and line pattern, honoring `theme.series` overrides with non-colliding defaults. */
+export function resolveSeriesStyles(theme?: Theme, count = 3): { color: string; line: LineStyle }[] {
+    const raw0 = theme?.series?.[0]?.color ?? theme?.accent;
+    const primary = raw0 && raw0.toUpperCase() !== LEGACY_DEFAULT_ACCENT ? raw0 : SERIES_COLORS[0];
+    const used = new Set<string>([primary.toUpperCase()]);
+    const defaults = [SERIES_COLORS[0], SERIES_COLORS[1], SERIES_COLORS[2]];
+    return Array.from({ length: count }, (_, i) => {
+        let color: string;
+        if (i === 0) {
+            color = primary;
+        } else {
+            const custom = theme?.series?.[i]?.color;
+            if (custom) {
+                color = custom;
+            } else {
+                const fallback = defaults.find(c => !used.has(c.toUpperCase())) ?? SERIES_COLORS[i % SERIES_COLORS.length];
+                color = fallback;
+            }
+            used.add(color.toUpperCase());
+        }
+        const line: LineStyle = theme?.series?.[i]?.line ?? (i === 0 ? 'solid' : 'dotted');
+        return { color, line };
+    });
+}
 export const PAD = { l: 52, r: 12, t: 40, b: 28 };
 const DAY = 86400;
 const RANGE_SPANS: Record<string, number> = { '1D': DAY, '7D': 7 * DAY, '1M': 30 * DAY, '3M': 90 * DAY, '1Y': 365 * DAY };
@@ -13,6 +45,7 @@ const STEPS = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
 export type PlotLine = {
     label: string;
     color: string;
+    line: LineStyle;
     t: number[];
     c: number[];
     /** % change from `c[0]`, the first close inside the window. */
@@ -23,6 +56,7 @@ export type PlotLine = {
 
 /** Each series cut to the window starting at `from`, rebased to its first close there (at least 2 points kept). */
 export function windowLines(m: Model, from: number): PlotLine[] {
+    const styles = resolveSeriesStyles(m.spec.theme, m.lines.length);
     return m.lines.map((l, i) => {
         const a = Math.min(lowerBound(l.t, from), l.t.length - 2);
         const t = l.t.slice(a), c = l.c.slice(a), base = c[0];
@@ -31,7 +65,8 @@ export function windowLines(m: Model, from: number): PlotLine[] {
         const price = s.dimHead
             ? { muted: partsText(s.head), strong: partsText(s.tail), tail: '' }
             : { muted: '', strong: partsText(s.head), tail: partsText(s.tail) };
-        return { label: l.label, color: SERIES_COLORS[i] ?? SERIES_COLORS[2], t, c, pct, change: pct[pct.length - 1], price };
+        const st = styles[i] ?? { color: SERIES_COLORS[2], line: 'dotted' as LineStyle };
+        return { label: l.label, color: st.color, line: st.line, t, c, pct, change: pct[pct.length - 1], price };
     });
 }
 
@@ -41,7 +76,7 @@ export type Geometry = ReturnType<typeof geometry>;
  * Scales, ticks, line paths and the series-1 stems for a `W`×`H` plot spanning `from`..`to` (unix seconds).
  * `refs` are extra % values the y range must include (e.g. the average buy line).
  */
-export function geometry(lines: PlotLine[], from: number, to: number, W: number, H: number, refs: readonly number[] = []) {
+export function geometry(lines: PlotLine[], from: number, to: number, W: number, H: number, refs: readonly number[] = [], focus = 0) {
     let mn = 0, mx = 0;
     for (const v of [...lines.flatMap(l => l.pct), ...refs]) { if (v < mn) mn = v; if (v > mx) mx = v; }
     const span = mx - mn || 1;
@@ -59,10 +94,21 @@ export function geometry(lines: PlotLine[], from: number, to: number, W: number,
 
     // ~2 points per px is plenty for the line; stems sit ~8px apart like the design
     const path = (p: PlotLine) => thin(p.t.length, Math.ceil(W / 2)).map((j, k) => `${k ? 'L' : 'M'}${x(p.t[j]).toFixed(1)} ${y(p.pct[j]).toFixed(1)}`).join('');
-    const s1 = lines[0];
+    const paths = lines.map(path);
+    const s1 = lines[focus] ?? lines[0];
+    const p1 = paths[focus] ?? paths[0];
     const stems = thin(s1.t.length, Math.max(8, Math.floor((r - l) / 8))).map(j => ({ t: s1.t[j], x: x(s1.t[j]), y: y(s1.pct[j]) }));
+    const areaPath = `${p1}L${x(s1.t[s1.t.length - 1]).toFixed(1)} ${bottom.toFixed(1)}L${x(s1.t[0]).toFixed(1)} ${bottom.toFixed(1)}Z`;
+    const pk = s1.pct.indexOf(Math.max(...s1.pct));
+    const peak = {
+        x: x(s1.t[pk]),
+        y: y(s1.pct[pk]),
+        priceLabel: `${s1.price.muted}${s1.price.strong}${s1.price.tail}`,
+        pctLabel: fmtPct(s1.pct[pk]),
+        rawPrice: fmtPrice(s1.c[pk]),
+    };
 
-    return { x, y, l, r, top: PAD.t - 8, bottom, zeroY: y(0), yTicks, xTicks, paths: lines.map(path), stems };
+    return { x, y, l, r, top: PAD.t - 8, bottom, zeroY: y(0), yTicks, xTicks, paths, stems, areaPath, peak };
 }
 
 /** Index of the line that carries the wallet overlay (the series whose address is the wallet token). */
@@ -151,14 +197,16 @@ const pct1 = (p: number) => `${p < 0 ? '−' : '+'}${Math.abs(p).toFixed(1)}%`;
 /** "Sun, Oct 3, 2026" in UTC. */
 export const fmtHoverDate = (t: number) => new Date(t * 1000).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
-/** The hover state at time `t`: the nearest series-1 candle, its position and one value row per series. */
-export function hoverAt(lines: PlotLine[], g: Geometry, t: number) {
-    const i = nearest(lines[0].t, t), ht = lines[0].t[i], idx = (l: PlotLine) => nearest(l.t, ht);
+/** The hover state at time `t`: the nearest focused-series candle, its position and one value row per series. */
+export function hoverAt(lines: PlotLine[], g: Geometry, t: number, focus = 0) {
+    const s1 = lines[focus] ?? lines[0];
+    const i = nearest(s1.t, t), ht = s1.t[i], idx = (l: PlotLine) => nearest(l.t, ht);
     return {
         t: ht,
         hx: g.x(ht),
-        hy1: g.y(lines[0].pct[i]),
+        hy1: g.y(s1.pct[i]),
         hy2: lines[1] ? g.y(lines[1].pct[idx(lines[1])]) : undefined,
+        ys: lines.map((l, j) => ({ y: g.y(l.pct[idx(l)]), color: l.color, focus: j === focus })),
         date: fmtHoverDate(ht),
         rows: lines.map(l => ({ label: l.label, color: l.color, value: pct1(l.pct[idx(l)]) })),
     };

@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(body["spec"]["series"][1]["id"], "ethereum");
         assert_eq!(body["spec"]["theme"]["mode"], "dark");
         assert_eq!(body["data"]["series"].as_array().map(Vec::len), Some(2));
-        assert_eq!(body["warnings"].as_array().map(Vec::len), Some(2));
+        assert_eq!(body["warnings"].as_array().map(Vec::len), Some(1));
 
         // an edited spec round-trips, wallet overlay included
         let mut spec = body["spec"].clone();

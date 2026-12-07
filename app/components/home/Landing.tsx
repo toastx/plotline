@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FlipFrom } from '@/components/builder/Builder';
 import ShareSheet, { type Shared } from '@/components/builder/ShareSheet';
-import { ArrowRight, FileText, MapPin, TrendingUp } from 'lucide-react';
+import { ArrowRight, FileText, TrendingUp } from 'lucide-react';
 import { Button, Card } from '@/components/ui/core';
 import { LineChart, walk } from '@/components/ui/LineChart';
 import { PromptInput } from '@/components/ui/forms';
@@ -13,7 +13,7 @@ import HeroBackground from './HeroBackground';
 
 // Each must chart cleanly in the live app
 const GHOSTS = [
-    'BONK vs WIF since October, mark the Coinbase listing',
+    'BONK vs WIF since October',
     'SOL vs ETH over the last 6 months',
     'Gold (PAXG) vs BTC over the last 2 years',
 ];
@@ -27,8 +27,8 @@ const AUDIENCES = [
 
 // A static example for the sections' visuals
 const EXAMPLE = {
-    sentence: 'BONK vs WIF since October, mark the Coinbase listing',
-    series: [{ name: 'BONK', values: walk(7, 60, 227, 30), color: '#758BFD' }, { name: 'WIF', values: walk(12, 60, 38, 24), color: '#AEB8FE' }],
+    sentence: 'BONK vs WIF since October',
+    series: [{ name: 'BONK', values: walk(7, 60, 227, 30), color: '#758BFD' }, { name: 'WIF', values: walk(12, 60, 38, 24), color: '#FF8600' }],
 };
 const SHARED_AT = Date.UTC(2026, 11, 5) / 1000;
 const SHARED_EXAMPLE: Shared = { id: 'example', url: 'https://plotline.app/c/example', anchor_price: 0.0000214, title: 'BONK vs WIF', remembered: true };
@@ -106,7 +106,6 @@ export default function Landing({ onSubmit, leaving = false, entering = false, f
                 {roomy && (
                     <>
                         <div style={{ ...badge, left: '4%', top: 'max(14%, 104px)', height: 32, padding: '0 14px', background: '#FFFFFF', border: '1px solid rgba(39,24,126,.12)', font: '500 13px/16px var(--font-sans)', color: 'var(--positive)' }}><TrendingUp size={14} />+227% since shared</div>
-                        <div style={{ ...badge, right: '5%', top: 'max(11%, 92px)', height: 28, padding: '0 12px', background: '#E2DFFE', font: '500 12px/16px var(--font-sans)', opacity: 0.9 }}><MapPin size={12} />Coinbase listing</div>
                         <div style={{ ...badge, right: '7%', bottom: '9%', height: 32, padding: '0 14px', background: '#FFFFFF', border: '1px solid rgba(39,24,126,.12)', font: '400 12px/16px var(--font-mono)' }}>Shared at $0.0000214</div>
                         <div style={{ ...badge, left: '8%', bottom: '7%', height: 26, padding: '0 10px', background: '#E2DFFE', font: '500 12px/16px var(--font-sans)', opacity: 0.75 }}><FileText size={12} />Published · Nov 14</div>
                     </>
@@ -115,14 +114,13 @@ export default function Landing({ onSubmit, leaving = false, entering = false, f
                 <div style={{ position: 'relative', zIndex: 2, flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 40, padding: '0 24px 96px' }}>
                     <div className="lnd-fade" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 24 }}>
                         <h1 style={{ margin: 0, maxWidth: 1080, textAlign: 'center', font: '400 var(--display-1-size)/var(--display-1-lh) var(--font-sans)', letterSpacing: 'var(--display-1-track)', textWrap: 'balance' }}>Type what you want to show. Get a live chart.</h1>
-                        <p style={{ ...sub, maxWidth: 720, textAlign: 'center', textWrap: 'balance' }}>Turn a plain sentence into a shareable chart for any crypto token, from majors to memecoins, plus tokenized gold. Free to use, no account required.</p>
+                        <p style={{ ...sub, maxWidth: 720, textAlign: 'center', textWrap: 'balance' }}>Turn a plain sentence into a shareable chart for any crypto token, from majors to memecoins, plus tokenized gold, stocks, ETFs and FX. Free to use, no account required.</p>
                     </div>
                     <div ref={heroBox} style={{ width: 'min(640px, 100%)', zoom: 1.25, visibility: leaving ? 'hidden' : undefined }}>
                         <PromptInput value={hero} onChange={setHero} onSubmit={submit} tickers={TICKERS} placeholder={GHOSTS[ghost]} />
                     </div>
                     <div className="lnd-fade" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
-                        <Button onClick={() => (hero.trim() ? submit(hero) : heroInput()?.focus())}>Generate a chart</Button>
-                        <span style={{ font: '400 12px/16px var(--font-mono)', color: MUTED }}>Crypto and tokenized gold · Data by CoinGecko</span>
+                        <span style={{ font: '400 12px/16px var(--font-mono)', color: MUTED }}>Crypto, tokenized gold, stocks, ETFs and FX · Data by CoinGecko</span>
                     </div>
                 </div>
             </section>

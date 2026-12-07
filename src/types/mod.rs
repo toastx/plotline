@@ -86,17 +86,39 @@ pub enum ThemeMode {
     Light,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum LineStyle {
+    #[default]
+    Solid,
+    Dotted,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+pub struct SeriesTheme {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<LineStyle>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Theme {
     pub mode: ThemeMode,
     pub accent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub series: Option<Vec<SeriesTheme>>,
 }
 
 impl Default for Theme {
     fn default() -> Self {
         Self {
             mode: ThemeMode::Dark,
-            accent: "#4ADE80".into(),
+            accent: "#758BFD".into(),
+            series: None,
         }
     }
 }
@@ -275,6 +297,12 @@ pub struct ChartListItem {
     pub id: String,
     pub title: String,
     pub variant: Variant,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub anchor_price: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub anchor_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
 }
 

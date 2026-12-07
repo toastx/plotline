@@ -144,11 +144,12 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
     };
 
     // ---------- previews ----------
+    const adoptSpec = (s: ChartSpec): ChartSpec => (s.theme.accent.toUpperCase() === '#4ADE80' ? { ...s, theme: { ...s.theme, accent: '#758BFD' } } : s);
     const succeed = (r: PreviewResponse, adopt: boolean, sent?: ChartSpec) => {
         setShown({ spec: r.spec, data: r.data });
         setWarnings(r.warnings);
         setPreviewedKey(dataKey(adopt || !sent ? r.spec : sent));
-        if (adopt) setSpec(r.spec);
+        if (adopt) setSpec(adoptSpec(r.spec));
         setError(null);
         setDown(null);
         setLoading(false);
@@ -334,11 +335,12 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
 
     // ---------- view ----------
     const chartSpec = useMemo(() => (shown && spec ? { ...shown.spec, variant: spec.variant, theme: spec.theme, title: spec.title } : shown?.spec), [shown, spec?.variant, spec?.theme, spec?.title]); // eslint-disable-line react-hooks/exhaustive-deps
+    const miniColor = spec?.theme.accent && spec.theme.accent.toUpperCase() !== '#4ADE80' ? spec.theme.accent : '#758BFD';
     const miniSeries = useMemo(() => {
         const c = shown?.data.series[0]?.candles ?? [];
         const step = Math.max(1, Math.floor(c.length / 40));
-        return [{ name: 'a', values: c.filter((_, i) => i % step === 0).map(k => k[4]), color: '#758BFD' }];
-    }, [shown]);
+        return [{ name: 'a', values: c.filter((_, i) => i % step === 0).map(k => k[4]), color: miniColor }];
+    }, [shown, miniColor]);
     const tickers = useMemo(() => [...(spec?.series.map(s => s.label) ?? []), ...fixes.map(f => f.options[f.chosen].label)], [spec, fixes]);
     const marks = useMemo(() => fixes.map(f => ({ from: f.from, to: f.options[f.chosen].label })), [fixes]);
     const guess = useMemo(() => tokensIn(typed).slice(0, MAX_SERIES).map(t => t.text.replace(/^\$/, '').toUpperCase()), [typed]);

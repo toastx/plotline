@@ -182,7 +182,6 @@ pub async fn spec_from_prompt(
             "name 1 to 3 tokens, e.g. $BONK or a mint address".into(),
         ));
     }
-    warnings.extend(resolved.iter().filter_map(|r| r.warning.clone()));
     let series: Vec<_> = resolved.into_iter().map(|r| r.series).collect();
 
     let title = parsed
@@ -284,7 +283,7 @@ mod tests {
             "2026-10-03T00:00:00Z".parse::<DateTime<Utc>>().expect("d")
         );
         assert_eq!(spec.variant, Default::default());
-        assert_eq!(warnings, ["ETH has no Solana pool, using CEX price"]);
+        assert!(warnings.is_empty());
         assert_eq!(spec.title, "BONK vs ETH");
 
         let (d, _) = spec_from_prompt(&state, "$BONK", now).await.expect("defaults");
@@ -307,7 +306,7 @@ mod tests {
         let day = |d: &str| format!("{d}T00:00:00Z").parse::<DateTime<Utc>>().expect("date");
         let cases = [
             (
-                "BONK vs WIF since October, mark the Coinbase listing",
+                "BONK vs WIF since October, mark the mainnet launch",
                 vec!["BONK", "WIF"],
                 "2026-10-01",
             ),

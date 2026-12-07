@@ -11,10 +11,9 @@ use crate::{
 
 const CANDIDATES: usize = 5;
 
-/// A resolved series and, if the fallback to a CEX price happened, a note for the user.
+/// A resolved series. A coin without a Solana mint silently uses its CEX price.
 pub struct Resolved {
     pub series: SeriesSpec,
-    pub warning: Option<String>,
 }
 
 /// Search hit -> `onchain` when CoinGecko lists a Solana mint for it, else `coin`.
@@ -82,10 +81,7 @@ pub async fn resolve(cg: &CoinGecko, name: &str) -> Result<Resolved, AppError> {
 async fn resolve_inner(cg: &CoinGecko, q: &str) -> Result<Resolved, AppError> {
     if is_solana_address(q) {
         let t = mint_result(cg, q).await?;
-        return Ok(Resolved {
-            series: onchain(t),
-            warning: None,
-        });
+        return Ok(Resolved { series: onchain(t) });
     }
     let coins = cg.search(q).await?;
     let exact = coins
@@ -115,12 +111,8 @@ pub async fn resolve_guess(cg: &CoinGecko, name: &str) -> Result<Option<Resolved
 async fn resolved(cg: &CoinGecko, coin: &SearchCoin) -> Result<Resolved, AppError> {
     let t = to_result(cg, coin).await?;
     Ok(match t.kind {
-        TokenKind::Onchain => Resolved {
-            series: onchain(t),
-            warning: None,
-        },
+        TokenKind::Onchain => Resolved { series: onchain(t) },
         TokenKind::Coin => Resolved {
-            warning: Some(format!("{} has no Solana pool, using CEX price", t.label)),
             series: SeriesSpec::Coin {
                 id: coin.id.clone(),
                 label: t.label,
@@ -195,11 +187,9 @@ mod tests {
         let bonk = resolve(&cg, "$bonk").await.expect("bonk");
         assert!(matches!(&bonk.series, SeriesSpec::Onchain { address, label, .. }
             if address == "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" && label == "BONK"));
-        assert!(bonk.warning.is_none());
 
         let eth = resolve(&cg, "ETH").await.expect("eth");
         assert!(matches!(&eth.series, SeriesSpec::Coin { id, .. } if id == "ethereum"));
-        assert_eq!(eth.warning.as_deref(), Some("ETH has no Solana pool, using CEX price"));
 
         let mint = resolve(&cg, "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263")
             .await

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildModel } from './model.ts';
-import { geometry, hoverAt, overlays, rangeFrom, timeAt, tooltipPos, visibleRanges, windowLines } from './plotline.ts';
+import { geometry, hoverAt, overlays, rangeFrom, resolveSeriesColors, resolveSeriesStyles, timeAt, tooltipPos, visibleRanges, windowLines } from './plotline.ts';
 
 const day = 86400, t0 = Date.UTC(2026, 8, 1) / 1000;
 const candles = (n: number, f: (i: number) => number) => Array.from({ length: n }, (_, i) => [t0 + i * day, f(i), f(i), f(i), f(i), 1] as [number, number, number, number, number, number]);
@@ -15,6 +15,17 @@ const data = {
 test('series are rebased to % change from the first close in the window', () => {
     const m = buildModel(spec, data);
     const all = windowLines(m, m.t0);
+    assert.equal(all[0].color, '#758BFD');
+    assert.equal(all[1].color, '#FF8600');
+    assert.equal(all[0].line, 'solid');
+    assert.equal(all[1].line, 'dotted');
+    assert.deepEqual(resolveSeriesColors('#FF8600'), ['#FF8600', '#758BFD', 'var(--accent-ink)']);
+    assert.deepEqual(resolveSeriesColors('#4CE0B3'), ['#4CE0B3', '#758BFD', '#FF8600', 'var(--accent-ink)']);
+    assert.deepEqual(resolveSeriesStyles({
+        mode: 'dark',
+        accent: '#4CE0B3',
+        series: [{ color: '#4CE0B3', line: 'dotted' }, { color: '#FF6B8E', line: 'solid' }],
+    }, 2), [{ color: '#4CE0B3', line: 'dotted' }, { color: '#FF6B8E', line: 'solid' }]);
     assert.equal(all[0].pct[0], 0);
     assert.ok(Math.abs(all[0].change - 290) < 1e-9);
     const late = windowLines(m, t0 + 20 * day);
@@ -58,14 +69,14 @@ test('the shared label sits right of the anchor, flips left at the right edge, a
 });
 
 test('event pills fall back to the short label, then to a bare pin', () => {
-    const at = (d: number) => ({ t: t0 + d * day, label: 'Coinbase listing', short: 'Demo' });
+    const at = (d: number) => ({ t: t0 + d * day, label: 'Mainnet launch', short: 'Demo' });
     const far = world({ events: [at(5), at(20)] });
-    assert.deepEqual(overlays(far.m, far.lines, far.g).events.map(e => e.pill?.text), ['Coinbase listing', 'Coinbase listing']);
+    assert.deepEqual(overlays(far.m, far.lines, far.g).events.map(e => e.pill?.text), ['Mainnet launch', 'Mainnet launch']);
     const near = world({ events: [at(8), at(13)] });
-    assert.deepEqual(overlays(near.m, near.lines, near.g).events.map(e => e.pill?.text), ['Coinbase listing', 'Demo']);
+    assert.deepEqual(overlays(near.m, near.lines, near.g).events.map(e => e.pill?.text), ['Mainnet launch', 'Demo']);
     const stacked = world({ events: [at(8), at(9)] });
     const ev = overlays(stacked.m, stacked.lines, stacked.g).events;
-    assert.equal(ev[0].pill?.text, 'Coinbase listing');
+    assert.equal(ev[0].pill?.text, 'Mainnet launch');
     assert.equal(ev[1].pill, undefined);
 });
 
@@ -106,4 +117,16 @@ test('tooltip sits right of the crosshair, flips at the edge and stays inside th
     assert.deepEqual(tooltipPos(100, 800, 50, 360), { left: 112, top: 36 });
     assert.equal(tooltipPos(700, 800, 200, 360).left, 504);
     assert.equal(tooltipPos(100, 800, 340, 360).top, 230);
+});
+
+test('focus switches primary geometry and hover ring to the selected token', () => {
+    const { m, lines, g } = world({});
+    const g1 = geometry(lines, m.t0, m.t1, 800, 360, [], 1);
+    assert.notEqual(g1.stems[5].y, g.stems[5].y);
+    assert.equal(g1.peak.rawPrice, '$2.00');
+    const px = g1.x(t0 + 10 * day), t = timeAt(g1, m.t0, m.t1, px) as number;
+    const h1 = hoverAt(lines, g1, t, 1);
+    assert.equal(h1.hy1, g1.y(lines[1].pct[10]));
+    assert.equal(h1.ys[1].focus, true);
+    assert.equal(h1.ys[0].focus, false);
 });

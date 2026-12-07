@@ -31,7 +31,11 @@ export type WalletSpec = { address: string, token: string, };
 
 export type ThemeMode = "dark" | "light";
 
-export type Theme = { mode: ThemeMode, accent: string, };
+export type LineStyle = "solid" | "dotted";
+
+export type SeriesTheme = { color?: string, line?: LineStyle, };
+
+export type Theme = { mode: ThemeMode, accent: string, series?: Array<SeriesTheme>, };
 
 /**
  * Stored, immutable-per-id description of a chart (what the LLM produces).
@@ -103,7 +107,7 @@ export type CreateChartRequest = { spec: ChartSpec, call: boolean, };
 
 export type CreateChartResponse = { id: string, url: string, anchor_price: number | null, };
 
-export type ChartListItem = { id: string, title: string, variant: Variant, created_at: string, };
+export type ChartListItem = { id: string, title: string, variant: Variant, anchor_price?: number, anchor_at?: string, created_at: string, };
 
 export type ChartListResponse = { charts: Array<ChartListItem>, next_cursor: string | null, };
 
