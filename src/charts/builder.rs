@@ -27,7 +27,13 @@ pub async fn build(
         spec.range.to.unwrap_or(now).timestamp(),
         now.timestamp(),
     );
-    let res = Resolution::pick(to - from);
+    // CEX coins only have hourly samples (5m is Enterprise-only); finer candles would be mostly empty.
+    let floor = if spec.series.iter().any(|s| matches!(s, SeriesSpec::Coin { .. })) {
+        Resolution::Hour
+    } else {
+        Resolution::M15
+    };
+    let res = Resolution::pick(to - from).max(floor);
 
     let series = try_join_all(spec.series.iter().map(|s| async move {
         match s {

@@ -59,7 +59,7 @@ function scaledGeometry(
     const pathD = (p: PlotLine) => pts(p).map((q, idx) => `${idx ? 'L' : 'M'}${q[0].toFixed(1)} ${q[1].toFixed(1)}`).join('');
     const paths = lines.map(pathD);
     const s1 = lines[0];
-    const stems = thin(s1.t.length, Math.max(8, Math.floor((r - l) / 8))).map(j => ({ t: s1.t[j], x: sx(x(s1.t[j])), y: sy(y(s1.pct[j])) }));
+    const stems = thin(s1.t.length, Math.max(8, Math.floor((r - l) / 3))).map(j => ({ t: s1.t[j], x: sx(x(s1.t[j])), y: sy(y(s1.pct[j])) }));
     const areaPath = `${paths[0]}L${sx(x(s1.t[s1.t.length - 1])).toFixed(1)} ${sy(bottom).toFixed(1)}L${sx(x(s1.t[0])).toFixed(1)} ${sy(bottom).toFixed(1)}Z`;
     const pk = s1.pct.indexOf(Math.max(...s1.pct));
     const peak = {
@@ -204,7 +204,7 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
     // Stems (hairline) or area fill (heat / report)
     if (variant === 'hairline') {
         g.stems.forEach(s => {
-            add('line', { x1: s.x, x2: s.x, y1: s.y, y2: g.bottom, stroke: `url(#${stemId})`, strokeWidth: k });
+            add('line', { x1: s.x, x2: s.x, y1: s.y, y2: g.bottom, stroke: `url(#${stemId})`, strokeWidth: 1.5 * k });
         });
     } else {
         add('path', { d: g.areaPath, fill: `url(#${areaId})` });
@@ -225,11 +225,11 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
     }
 
     // Series paths (back to front so series 0 sits on top)
-    const dashOf = (line: LineStyle) => (line === 'dotted' ? `${1.5 * k} ${5 * k}` : undefined);
+    const dashOf = (line: LineStyle) => (line === 'dotted' ? `${8 * k} ${5 * k}` : undefined);
     [...lines.keys()].reverse().forEach(i => {
         add('path', {
             d: g.paths[i], fill: 'none', stroke: lines[i].color,
-            strokeWidth: (i ? 1.5 : variant === 'report' ? 2.75 : variant === 'heat' ? 2.25 : 1.75) * k,
+            strokeWidth: (i ? 1.5 : variant === 'report' ? 2.75 : variant === 'heat' ? 2.25 : 2.5) * k,
             strokeOpacity: i ? 0.68 : 1,
             strokeDasharray: dashOf(lines[i].line), strokeLinecap: 'round', strokeLinejoin: 'round',
         });

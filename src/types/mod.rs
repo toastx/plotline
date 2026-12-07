@@ -206,7 +206,7 @@ pub struct ChartSpec {
 }
 
 /// Candle width picked from the range span (ARCHITECTURE §4.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
 pub enum Resolution {
     #[serde(rename = "15m")]
     M15,

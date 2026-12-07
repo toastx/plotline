@@ -14,7 +14,7 @@ export function walk(seed: number, n: number, end: number, vol: number): number[
     return raw.map((x, i) => 100 + x - (raw[n - 1] * i) / (n - 1) + end * Math.pow(i / (n - 1), 1.4));
 }
 
-/** Small flat chart for marketing surfaces (the product chart is PlotlineChart). Heat, hairline and report only differ in stroke and fill. */
+/** Small flat chart for marketing surfaces (the product chart is MultiLayerCanvas). Heat, hairline and report only differ in stroke and fill. */
 export function LineChart({ series, variant = 'hairline', annotations = [], width = 292, height = 150, compact = true, style }: {
     series: MiniSeries[];
     variant?: 'heat' | 'hairline' | 'report';

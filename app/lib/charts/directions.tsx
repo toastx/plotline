@@ -67,8 +67,8 @@ export function scene(spec: ChartSpec, data: ChartData, size: Size, look: Look =
     const dashFor = (i: number, k: number) => {
         const line = spec.theme.series?.[i]?.line;
         if (line === 'solid') return undefined;
-        if (line === 'dotted') return `${1.5 * k} ${5 * k}`;
-        return i === 2 ? `${1.5 * k} ${5 * k}` : i ? `${3 * k} ${3.5 * k}` : undefined;
+        if (line === 'dotted') return `${8 * k} ${5 * k}`;
+        return i === 2 ? `${8 * k} ${5 * k}` : i ? `${8 * k} ${5 * k}` : undefined;
     };
     const { W, H, k, card } = size, uid = size.id ?? 'c';
     const sans = size.static ? "'Geist', sans-serif" : "var(--font-geist-sans), 'Geist', sans-serif";
@@ -320,11 +320,11 @@ export const hairline: Direction = (spec, data, size, hover) => {
     const gid = `${S.uid}-hg`;
     add('linearGradient', { id: gid, gradientUnits: 'userSpaceOnUse', x1: 0, y1: g.y0, x2: 0, y2: g.y1 },
         h('stop', { offset: 0, stopColor: A.line, stopOpacity: spec.theme.mode === 'dark' ? 0.75 : 0.6 }), h('stop', { offset: 1, stopColor: A.line, stopOpacity: 0.02 }));
-    const main = S.pts(g, 0, S.maxPts(g, 1 / (4 * k)));
-    add('path', { d: main.map(p => `M${f1(p[0])},${f1(p[1] + 1.5 * k)}V${g.y1}`).join(''), stroke: `url(#${gid})`, strokeWidth: 0.9 * k, fill: 'none' });
+    const main = S.pts(g, 0, S.maxPts(g, 1 / (3 * k)));
+    add('path', { d: main.map(p => `M${f1(p[0])},${f1(p[1] + 1.5 * k)}V${g.y1}`).join(''), stroke: `url(#${gid})`, strokeWidth: 1.5 * k, fill: 'none' });
     S.anchorLine(g);
     S.compare(g, 1 / (4 * k), true);
-    add('path', { d: smoothD(main), fill: 'none', stroke: A.line, strokeWidth: 1.75 * k, strokeDasharray: S.dashFor(0, k), strokeLinecap: 'round', strokeLinejoin: 'round' });
+    add('path', { d: smoothD(main), fill: 'none', stroke: A.line, strokeWidth: 2.5 * k, strokeDasharray: S.dashFor(0, k), strokeLinecap: 'round', strokeLinejoin: 'round' });
     S.anchorTag(g);
     S.trades(g);
     S.pills(g, g.y0 - 13 * k, false);

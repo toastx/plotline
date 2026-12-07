@@ -41,7 +41,7 @@ test('geometry keeps every line inside the plot and labels the zero line', () =>
     assert.ok(g.yTicks.some(k => k.label === '0%'));
     assert.equal(g.x(m.t0), g.l);
     assert.equal(g.x(m.t1), g.r);
-    assert.ok(g.stems.length > 8 && g.stems.length <= 31);
+    assert.ok(g.stems.length > 8 && g.stems.length <= (g.r - g.l) / 3);
 });
 
 // 30 daily candles over an 800px plot: ~25px per day
