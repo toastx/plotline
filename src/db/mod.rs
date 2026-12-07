@@ -7,7 +7,7 @@ use sqlx::{AssertSqlSafe, PgPool, postgres::PgPoolOptions, types::Json};
 
 use crate::{
     error::AppError,
-    types::{ChartListItem, ChartListResponse, ChartSpec, Plan, Variant},
+    types::{ChartListItem, ChartListResponse, ChartSpec, Plan},
 };
 
 // The SQL below is assembled only from these constants, never from request data.
@@ -178,18 +178,19 @@ pub async fn list_charts(
     let charts: Vec<ChartListItem> = rows
         .into_iter()
         .take(limit as usize)
-        .map(|(id, title, variant, anchor_price, anchor_at, created_at)| ChartListItem {
-            id,
-            title: title.unwrap_or_default(),
-            variant: match variant.as_deref() {
-                Some("hairline") => Variant::Hairline,
-                Some("report") => Variant::Report,
-                _ => Variant::Heat,
+        .map(
+            |(id, title, variant, anchor_price, anchor_at, created_at)| ChartListItem {
+                id,
+                title: title.unwrap_or_default(),
+                // The enum is the source of truth; an unknown or missing value shows as the default.
+                variant: variant
+                    .and_then(|v| serde_json::from_value(Value::String(v)).ok())
+                    .unwrap_or_default(),
+                anchor_price,
+                anchor_at: anchor_at.and_then(|s| s.parse::<DateTime<Utc>>().ok()),
+                created_at,
             },
-            anchor_price,
-            anchor_at: anchor_at.and_then(|s| s.parse::<DateTime<Utc>>().ok()),
-            created_at,
-        })
+        )
         .collect();
     let next_cursor = charts
         .last()
@@ -220,12 +221,12 @@ pub async fn llm_cache_put(pool: &PgPool, hash: &str, spec: &Value) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{Range, SeriesSpec, Theme};
+    use crate::types::{Range, SeriesSpec, Theme, Variant};
 
     fn spec(title: &str) -> ChartSpec {
         ChartSpec {
             v: 1,
-            variant: Variant::Hairline,
+            variant: Variant::Bubble,
             title: title.into(),
             series: vec![SeriesSpec::Coin {
                 id: "bonk".into(),
@@ -326,7 +327,7 @@ mod tests {
         let second = list_charts(&pool, u1, Some(&cursor), 2).await.expect("page 2");
         assert_eq!(second.charts.len(), 1);
         assert!(second.next_cursor.is_none());
-        assert_eq!(first.charts[0].variant, Variant::Hairline);
+        assert_eq!(first.charts[0].variant, Variant::Bubble);
         assert!(list_charts(&pool, u1, Some("junk"), 2).await.is_err());
 
         // llm_cache

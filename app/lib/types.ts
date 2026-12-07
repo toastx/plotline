@@ -3,7 +3,7 @@
 /**
  * Visual style only; every variant supports every feature.
  */
-export type Variant = "heat" | "hairline" | "report";
+export type Variant = "heat" | "hairline" | "report" | "paper" | "candle" | "hatch" | "margin" | "lime" | "cobalt" | "yellow" | "mint" | "bubble" | "strip" | "rule" | "block" | "split";
 
 /**
  * One plotted series, tagged by `kind`.
