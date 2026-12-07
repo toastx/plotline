@@ -1,664 +1,310 @@
-// components/dashboard/MultiLayerCanvas.tsx
-// The interactive chart (embed + share page), driven by (spec, data), placed by time, in the spec's variant:
-//   DOM:        header, stat row, range tabs, footer (crisp, clickable)
-//   Canvas 1:   grid, lines (heat / hairline / report styling), anchor, trades, event pills. Redrawn only when the view moves.
-//   Canvas 2:   crosshair, dots and tooltip. Redrawn every frame the pointer moves.
-"use client";
-
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+'use client';
+// The product chart (embed, share page, builder): the Plotline look on one canvas with wheel zoom, drag pan and a crosshair.
+// Geometry comes from lib/charts/plotline.ts, recomputed per frame for the visible window (series rebased at its left edge).
+import { ChartSpline, Download, Sparkles, Wallet } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChartData, ChartSpec } from '@plotline/types';
+import { buildModel, fmtDay, fmtPct, fmtSignedUsd, lowerBound, partsText } from '@/lib/charts/model';
 import {
-    ANCHOR_LABEL, accOf, buildModel, domainOf, fmtAxis, fmtVolume, volumeLabel, fmtDay, fmtPct, fmtPctTick, fmtSignedUsd, fmtStamp, lowerBound, mix, nearest, nice,
-    onColor, paletteOf, partsText, priceParts, probe, seriesColors, splitPrice, timeTicks, clusterTrades, type Part,
-} from '@/lib/charts/model';
+    PAD, geometry, hoverAt, overlays, pctOf, rangeFrom, tooltipPos, visibleRanges, walletLine, windowLines,
+} from '@/lib/charts/plotline';
+import '@/components/charts/plotline.css';
+import { kit } from './canvasKit';
+import { fitY, useCanvasView, type Frame } from './useCanvasView';
 
-// ---------- layout + motion ----------
-const PAD = { top: 34, right: 64, bottom: 26, left: 0 };   // top leaves room for event pills
-const MIN_POINTS = 12;
-const STIFF = 240, DAMP = 23;      // damping ratio ≈ 0.74 → ~1% overshoot, a soft settle
-const Y_EASE = 14;
-const FLING = 0.18;
-const MAX_WHEEL = 60;
-const DAY = 86400;
-const RANGES: [string, number][] = [['1D', DAY], ['7D', 7 * DAY], ['1M', 30 * DAY], ['3M', 90 * DAY]];
-
-type Spring = { x: number; v: number; to: number };
-function stepSpring(s: Spring, dt: number) {
-    s.v += (STIFF * (s.to - s.x) - DAMP * s.v) * dt;
-    s.x += s.v * dt;
-}
-function bump(s: Spring, kick: number, span: number) {
-    const cap = span * 0.5;
-    s.v = Math.max(-cap, Math.min(cap, s.v + kick));
-}
-const rubber = (over: number, dim: number) => (1 - 1 / ((Math.abs(over) * 0.55) / dim + 1)) * dim * Math.sign(over);
-
-type Run = { p: Part[] | string; fill: string; w?: number; mono?: boolean };
-const tri = (ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, up: boolean) => {
-    const t = s * 0.87, d = up ? 1 : -1;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - d * t * 0.6); ctx.lineTo(cx + s / 2, cy + d * t * 0.4); ctx.lineTo(cx - s / 2, cy + d * t * 0.4);
-    ctx.closePath();
+export type PlotlineChartProps = {
+    spec: ChartSpec;
+    data: ChartData;
+    /** Show the plotline wordmark in the footer. */
+    wordmark?: boolean;
+    /** Small pill next to the title, e.g. "Suggested". */
+    tag?: string;
+    plotHeight?: number;
+    /** Replaces the "since Sep 6" subtitle next to the title. */
+    subtitle?: string;
+    showTitle?: boolean;
+    /** Click on the plot (not a drag) reports the time under the pointer, e.g. to add an annotation there. */
+    onPlotClick?: (t: number) => void;
+    /** Fill the parent's height (iframe embed): the plot takes whatever the header and footer leave. */
+    fill?: boolean;
+    /** Static hover (unix seconds), shown until the pointer moves over the plot. */
+    hoverT?: number;
+    /** Text for the hint pill next to the hover point, e.g. "Hover to inspect". */
+    hoverHint?: string;
+    /** Play the arrival: the chart wipes in left to right, the readouts settle. */
+    animateIn?: boolean;
+    /** Range segmented control (zooms the loaded data) + download button. Default true. */
+    showToolbar?: boolean;
+    /** Chart id: enables the download button (the PNG card from /api/render). */
+    chartId?: string;
+    showReadouts?: boolean;
+    showFooter?: boolean;
+    /** No background and no border, to sit on any page. */
+    transparent?: boolean;
+    borderless?: boolean;
 };
 
-const Parts = ({ p }: { p: Part[] }) => <>{p.map((x, i) => typeof x === 'string' ? x : <sub key={i} className="text-[0.72em] leading-none">{x.sub}</sub>)}</>;
+const ARRIVE_MS = 900;
+const Y_EASE = 14;
+const mix = (c: string, pct: number) => `color-mix(in srgb, ${c} ${pct}%, transparent)`;
 
-export default function MultiLayerCanvas({ spec, data, wordmark = false, embed = false }: {
-    spec: ChartSpec; data: ChartData;
-    /** Show the plotline wordmark (free plan). */
-    wordmark?: boolean;
-    /** Fill the parent (iframe) instead of rendering as a rounded card. */
-    embed?: boolean;
-}) {
+export default function MultiLayerCanvas({
+    spec, data, wordmark = false, tag, plotHeight = 360, subtitle: subtitleProp, showTitle = true, onPlotClick, fill = false, hoverT, hoverHint, animateIn = false,
+    showToolbar = true, chartId, showReadouts = true, showFooter = true, transparent = false, borderless = false,
+}: PlotlineChartProps) {
     const m = useMemo(() => buildModel(spec, data), [spec, data]);
-    const dark = spec.theme.mode === 'dark', variant = spec.variant;
-    const th = paletteOf(dark), A = accOf(spec.theme.accent, th.bg, dark), cols = seriesColors(th, A.line);
-    const dt = m.dt, n = (m.t1 - m.t0) / dt;     // the view is measured in primary-candle units from t0
-    const { stats } = data;
-    const since = stats.since_anchor_pct ?? stats.change_pct;
-    const sinceLabel = m.anchor ? `Since ${ANCHOR_LABEL[m.anchor.kind].toLowerCase()}` : 'Change';
-    const tabs = useMemo(() => [...RANGES.filter(([, s]) => s / dt >= MIN_POINTS && s < m.t1 - m.t0), ['All', Infinity] as [string, number]], [dt, m]);
-    const [activeRange, setActiveRange] = useState<string | null>('All');
+    const ranges = useMemo(() => visibleRanges(m), [m]);
+    const [range, setRange] = useState('ALL');
+    const from = rangeFrom(m, range), to = m.t1;
+    const lines = useMemo(() => windowLines(m, from), [m, from]);   // % values are fixed per range tab; zoom and pan never rebase them
+    const u0 = (from - m.t0) / m.dt;
+    const [focus, setFocus] = useState(0);
+    const activeIdx = focus < lines.length ? focus : 0;
+    const activeLine = lines[activeIdx] ?? lines[0];
+    const drawOrder = useMemo(() => [...lines.keys()].filter(i => i !== activeIdx).reverse().concat(activeIdx), [lines, activeIdx]);
+    const variant = spec.variant ?? 'heat';
+    const wallet = spec.wallet && m.wallet ? { ...m.wallet, address: spec.wallet.address } : undefined;
+    const subtitle = subtitleProp ?? (spec.range.to ? `${fmtDay(from)} – ${fmtDay(to)}` : `since ${fmtDay(from)}`);
 
-    const wrapRef = useRef<HTMLDivElement | null>(null);
-    const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
-    const dynamicCanvasRef = useRef<HTMLCanvasElement | null>(null);
-
-    const center = useRef<Spring>({ x: n / 2, v: 0, to: n / 2 });
-    const span = useRef<Spring>({ x: n, v: 0, to: n });
     const yRange = useRef({ min: 0, max: 1, ready: false });
-    const fonts = useRef({ sans: 'sans-serif', mono: 'monospace' });
-    const size = useRef({ w: 0, h: 0 });
-    const mouse = useRef<{ x: number; y: number } | null>(null);
-    const drag = useRef<{ x: number; c: number; t: number } | null>(null);
-    const frame = useRef(0);
-    const lastTime = useRef(0);
-    const bgDirty = useRef(true);
-    const rangeRef = useRef(activeRange);
+    const born = useRef(-Infinity);
+    const { plotRef, canvasRef, bind, zoomed, kick, fit } = useCanvasView({
+        m, u0, plotX: W => [PAD.l, W - PAD.r], plotY: H => [PAD.t, H - PAD.b, H - PAD.b], onClick: onPlotClick,
+        draw: f => draw(f),
+    });
 
-    const clampSpan = (s: number) => Math.min(n, Math.max(MIN_POINTS, s));
-    const clampCenter = (c: number, s: number) => Math.min(n - s / 2, Math.max(s / 2, c));
+    useEffect(() => {
+        yRange.current.ready = false;
+        setRange('ALL');
+    }, [m]);
+    useEffect(() => {
+        born.current = animateIn ? performance.now() : -Infinity;
+        kick();
+    }, [animateIn]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-    const x1 = () => size.current.w - PAD.right;
-    const plotW = () => x1() - PAD.left;
-    const viewA = () => center.current.x - span.current.x / 2;
-    const xOf = (u: number) => PAD.left + ((u - viewA()) / span.current.x) * plotW();
-    const uOf = (x: number) => viewA() + ((x - PAD.left) / plotW()) * span.current.x;
-    const xOfT = (t: number) => xOf((t - m.t0) / dt);
-    const tOfX = (x: number) => m.t0 + uOf(x) * dt;
-    const yTop = PAD.top + 8;
-    const yBot = () => size.current.h - PAD.bottom;
-    const yOf = (v: number) => {
-        const { min, max } = yRange.current;
-        return yBot() - ((v - min) / (max - min || 1)) * (yBot() - yTop);
-    };
-    const font = (sz: number, weight = 400, mono = false) => `${weight} ${sz}px ${mono ? fonts.current.mono : fonts.current.sans}`;
-
-    const fit = (c: HTMLCanvasElement) => {
-        const dpr = window.devicePixelRatio || 1;
-        c.width = size.current.w * dpr;
-        c.height = size.current.h * dpr;
-        c.getContext('2d')!.setTransform(dpr, 0, 0, dpr, 0, 0);
-    };
-
-    // Index range of line `i` that is on screen (plus one point each side so the line reaches the edge)
-    const visibleRange = (i: number): [number, number] => {
-        const ts = m.lines[i].t, a = m.t0 + viewA() * dt, b = a + span.current.x * dt;
-        return [Math.max(0, lowerBound(ts, a) - 1), Math.min(ts.length - 1, lowerBound(ts, b))];
-    };
-    // Visible indices thinned to roughly two per pixel
-    const strideIdx = (i: number, perPx = 2) => {
-        const [lo, hi] = visibleRange(i), s = Math.max(1, Math.floor((hi - lo) / (plotW() * perPx))), out: number[] = [];
-        for (let j = lo; j <= hi; j += s) out.push(j);
-        if (out[out.length - 1] !== hi) out.push(hi);
-        return out;
-    };
-
-    // Text made of coloured runs, with subscript compression for sub-cent prices (0.0₄101). Returns drawn width.
-    const drawRuns = (ctx: CanvasRenderingContext2D, x: number, y: number, runs: Run[], sz: number, align: 'left' | 'right' | 'center' = 'left') => {
-        const segs: { s: string; fs: number; dy: number; r: Run; width: number }[] = [];
-        for (const r of runs) for (const p of typeof r.p === 'string' ? [r.p] : r.p) {
-            const sub = typeof p !== 'string', s = typeof p === 'string' ? p : p.sub, fs = sub ? sz * 0.72 : sz;
-            ctx.font = font(fs, r.w, r.mono);
-            segs.push({ s, fs, dy: sub ? sz * 0.28 : 0, r, width: ctx.measureText(s).width });
-        }
-        const total = segs.reduce((a, g) => a + g.width, 0);
-        let cx = align === 'right' ? x - total : align === 'center' ? x - total / 2 : x;
-        ctx.textAlign = 'left';
-        for (const g of segs) { ctx.font = font(g.fs, g.r.w, g.r.mono); ctx.fillStyle = g.r.fill; ctx.fillText(g.s, cx, y + g.dy); cx += g.width; }
-        return total;
-    };
-    const axisPrice = (ctx: CanvasRenderingContext2D, x: number, y: number, v: number, step: number, sz: number, align: 'left' | 'right' | 'center', fill: string, w = 400) =>
-        m.pct ? drawRuns(ctx, x, y, [{ p: fmtPctTick(v), fill, w, mono: true }], sz, align) : drawRuns(ctx, x, y, [{ p: fmtAxis(v, step), fill, w, mono: true }], sz, align);
-
-    const easeY = (dt_: number) => {
-        const [tMin, tMax] = domainOf(m, visibleRange, 0.06, false);
+    /** Draws one frame; returns true while the y range or the arrival is still settling. */
+    const draw = ({ ctx, W, H, a, b, now, dt: dtSec, ptr, dragging, at, y: yAdj }: Frame) => {
+        const plot = plotRef.current;
+        if (!plot) return false;
+        const cs = getComputedStyle(plot);
+        const css = (n: string) => cs.getPropertyValue(n).trim();
+        const col = (c: string) => (c.startsWith('var(') ? css(c.slice(4, -1)) : c);
+        const { seg, box, dot, text, width } = kit(ctx);
+        const k = Math.min(1, (now - born.current) / ARRIVE_MS);
+        // The visible slice (one point past each edge) feeds the y range; the values themselves stay those of `lines`.
+        // Thinned here, to at most W/2 points on a fixed index grid, so panning never changes which candles are sampled.
+        const vis = lines.map(l => {
+            const lo = Math.min(Math.max(0, lowerBound(l.t, a) - 1), l.t.length - 2), hi = Math.max(lo + 2, Math.min(l.t.length, lowerBound(l.t, b) + 1));
+            const step = Math.max(1, Math.ceil((hi - lo) / (Math.ceil(W / 2) - 3))), idx: number[] = [];
+            for (let j = lo - (lo % step); j < hi; j += step) idx.push(j);
+            if (idx[idx.length - 1] !== hi - 1) idx.push(hi - 1);
+            return { ...l, t: idx.map(j => l.t[j]), c: idx.map(j => l.c[j]), pct: idx.map(j => l.pct[j]) };
+        });
+        const inView = (x: number) => x >= a && x <= b;
+        const avg = m.wallet?.avgBuy;
+        let lo = 0, hi = 0;
+        for (const v of [...vis.flatMap(l => l.pct), ...(avg ? [pctOf(lines[walletLine(m)], avg)] : [])]) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
         const y = yRange.current;
-        if (!y.ready) { Object.assign(y, { min: tMin, max: tMax, ready: true }); return false; }
-        const k = 1 - Math.exp(-Y_EASE * dt_);
-        y.min += (tMin - y.min) * k;
-        y.max += (tMax - y.max) * k;
-        const eps = (tMax - tMin) * 1e-4;
-        if (Math.abs(tMin - y.min) < eps && Math.abs(tMax - y.max) < eps) { y.min = tMin; y.max = tMax; return false; }
-        return true;
-    };
+        if (!y.ready) Object.assign(y, { min: lo, max: hi, ready: true });
+        const e = 1 - Math.exp(-Y_EASE * dtSec);   // the range glides when it shrinks and opens at once when it must grow
+        y.min = Math.min(lo, y.min + (lo - y.min) * e);
+        y.max = Math.max(hi, y.max + (hi - y.max) * e);
+        const eps = (hi - lo) * 1e-3, settling = Math.abs(lo - y.min) > eps || Math.abs(hi - y.max) > eps;
+        const manual = yAdj.s !== 1 || yAdj.d !== 0;   // the user scaled or scrolled y: it overrides the auto range
+        const g = geometry(vis, a, b, W, H, [y.min, y.max], activeIdx, manual ? fitY(y.min, y.max, yAdj) : undefined);
+        const lastT = lines[0].t[lines[0].t.length - 1];
+        const o = overlays({ ...m, anchor: m.anchor && inView(m.anchor.t) ? m.anchor : undefined, events: m.events.filter(e => inView(e.t)), trades: m.trades.filter(e => inView(e.t)) }, lines, g);
 
-    // ---------- layer 1 ----------
-    const traceLine = (ctx: CanvasRenderingContext2D, i: number, idx: number[]) => {
-        const L = m.lines[i];
-        ctx.beginPath();
-        idx.forEach((j, q) => (q ? ctx.lineTo : ctx.moveTo).call(ctx, xOfT(L.t[j]), yOf(L.y[j])));
-    };
+        const ht = dragging ? null : ptr !== null ? at(ptr) : hoverT !== undefined ? Math.min(Math.max(hoverT, a), b) : null;
+        const h = ht === null ? null : hoverAt(lines, g, ht, activeIdx);
 
-    const drawPrimary = (ctx: CanvasRenderingContext2D, thr: number) => {
-        const Y1 = yBot(), L = m.lines[0], idx = strideIdx(0), xa = xOfT(L.t[idx[0]]), xb = xOfT(L.t[idx[idx.length - 1]]);
+        const hair = css('--border-hairline'), dim = css('--text-tertiary'), bg = css('--bg-canvas'), ink = css('--text-primary');
+        const pos = css('--positive'), neg = css('--negative'), surf = css('--surface-3');
+        const sans = css('--font-sans'), mono = css('--font-mono');
+        const colors = lines.map(l => col(l.color)), main = colors[activeIdx];
+        const w = variant === 'report' ? 2.75 : variant === 'heat' ? 2.25 : 2.5;
+        const heat = variant === 'heat' && activeIdx === 0;
+        const thr = g.y(m.anchor ? pctOf(lines[0], m.anchor.price) : 0);
+        const off = Math.max(0, Math.min(1, (thr - g.top) / (g.bottom - g.top)));
+
+        ctx.clearRect(0, 0, W, H);
+        ctx.save();
+        if (k < 1) { ctx.beginPath(); ctx.rect(0, 0, W * (1 - (1 - k) ** 3), H); ctx.clip(); }   // arrival wipe
+        ctx.textBaseline = 'middle';
         ctx.lineJoin = 'round';
         ctx.lineCap = 'round';
-        if (variant === 'heat') {
-            // Green above the reference price, amber→red below, hard stop at the reference
-            const off = Math.max(0, Math.min(1, (thr - yTop) / (Y1 - yTop)));
-            const stroke = ctx.createLinearGradient(0, yTop, 0, Y1);
-            stroke.addColorStop(0, dark ? mix(th.pos, '#FFFFFF', 0.25) : th.pos);
-            stroke.addColorStop(off, th.pos);
-            stroke.addColorStop(off, th.amber);
-            stroke.addColorStop(1, th.neg);
-            const area = ctx.createLinearGradient(0, yTop, 0, Y1);
-            area.addColorStop(0, th.pos + '38');
-            area.addColorStop(off, th.pos + '0F');
-            area.addColorStop(off, th.neg + '0D');
-            area.addColorStop(1, th.neg + '29');
-            traceLine(ctx, 0, idx);
-            ctx.lineTo(xb, thr);
-            ctx.lineTo(xa, thr);
-            ctx.closePath();
-            ctx.fillStyle = area;
-            ctx.fill();
-            traceLine(ctx, 0, idx);
-            ctx.strokeStyle = stroke;
-            ctx.lineWidth = 2;
-            ctx.stroke();
-        } else if (variant === 'hairline') {
-            // 1px vertical strokes, one per ~3px, fading down
-            const fade = ctx.createLinearGradient(0, yTop, 0, Y1);
-            fade.addColorStop(0, A.line + (dark ? 'BF' : '99'));
-            fade.addColorStop(1, A.line + '05');
-            ctx.strokeStyle = fade;
-            ctx.lineWidth = 0.9;
-            ctx.beginPath();
-            let lastX = -Infinity;
-            for (const j of idx) {
-                const x = xOfT(L.t[j]);
-                if (x - lastX < 3) continue;
-                lastX = x;
-                ctx.moveTo(x, yOf(L.y[j]) + 1.5);
-                ctx.lineTo(x, Y1);
-            }
-            ctx.stroke();
-            traceLine(ctx, 0, idx);
-            ctx.strokeStyle = A.line;
-            ctx.lineWidth = 1.75;
-            ctx.stroke();
-        } else {
-            // Momentum colour: accent while rising, amber while falling
-            const mom = ctx.createLinearGradient(xa, 0, Math.max(xb, xa + 1), 0), win = Math.max(1, Math.round(idx.length * 0.05));
-            idx.forEach((j, q) => {
-                if (q % Math.max(1, Math.round(idx.length / 24)) && q !== idx.length - 1) return;
-                const a = L.c[idx[Math.max(0, q - win)]], b = L.c[idx[Math.min(idx.length - 1, q + win)]];
-                mom.addColorStop(Math.max(0, Math.min(1, (xOfT(L.t[j]) - xa) / Math.max(1, xb - xa))), mix(th.amber, A.line, Math.max(0, Math.min(1, 0.5 + ((b - a) / a) * 4))));
-            });
-            traceLine(ctx, 0, idx);
-            ctx.lineTo(xb, Y1);
-            ctx.lineTo(xa, Y1);
-            ctx.closePath();
-            ctx.globalAlpha = dark ? 0.22 : 0.16;
-            ctx.fillStyle = mom;
-            ctx.fill();
-            ctx.globalAlpha = 1;
-            const minY = Math.min(...idx.map(j => yOf(L.y[j]))), fade = ctx.createLinearGradient(0, minY, 0, Y1);
-            fade.addColorStop(0, th.bg + '00');
-            fade.addColorStop(1, th.bg);
-            ctx.fillStyle = fade;
-            ctx.fillRect(xa, minY, xb - xa, Y1 - minY);
-            traceLine(ctx, 0, idx);
-            ctx.strokeStyle = mom;
-            ctx.lineWidth = 3;
-            ctx.stroke();
+
+        if (variant === 'report') {
+            seg(g.l, g.top, g.r, g.top, hair);
+            seg(g.l, g.bottom, g.r, g.bottom, hair);
+            g.xTicks.forEach(x => seg(x.left, g.top, x.left, g.bottom, hair, [3, 3]));
         }
-    };
-
-    const drawBackground = () => {
-        const ctx = bgCanvasRef.current!.getContext('2d')!;
-        const { w, h } = size.current;
-        const X1 = x1(), Y1 = yBot();
-        ctx.clearRect(0, 0, w, h);
-        ctx.textBaseline = 'middle';
-
-        const ref = m.anchor ? m.anchor.v : variant === 'heat' ? m.lines[0].y[0] : undefined;
-        const refPrice = m.anchor ? m.anchor.price : m.lines[0].c[0];
-        const thr = ref === undefined ? NaN : yOf(ref);
-
-        // Grid + value axis (a tick under the anchor badge is skipped)
-        const nt = nice(yRange.current.min, yRange.current.max, 4);
-        ctx.lineWidth = 1;
-        nt.t.forEach(t => {
-            const y = Math.round(yOf(t)) + 0.5;
-            if (y < yTop - 2 || y > Y1 + 2) return;
-            ctx.strokeStyle = th.grid;
-            ctx.setLineDash([2, 4]);
-            ctx.beginPath(); ctx.moveTo(PAD.left, y); ctx.lineTo(X1, y); ctx.stroke();
-            ctx.setLineDash([]);
-            if (!(ref !== undefined && Math.abs(y - thr) < 12)) axisPrice(ctx, X1 + 10, y, t, nt.step, 11, 'left', th.muted);
-        });
-
-        // Time axis, calendar-aligned
-        const a = m.t0 + viewA() * dt, b = a + span.current.x * dt;
-        ctx.font = font(11, 400, true);
-        ctx.fillStyle = th.muted;
-        ctx.textAlign = 'center';
-        timeTicks(a, b, Math.max(2, Math.floor(plotW() / 80))).forEach(tk => {
-            const x = xOfT(tk.t);
-            if (x >= 20 && x <= X1 - 20) ctx.fillText(tk.label, x, Y1 + 16);
-        });
+        if (variant !== 'hairline') g.yTicks.forEach(y => seg(g.l, y.top, g.r, y.top, hair, [2, 4]));
+        seg(g.l, g.zeroY, g.r, g.zeroY, dim, [2, 4], 0.35);
 
         ctx.save();
-        ctx.beginPath();
-        ctx.rect(PAD.left, 0, plotW(), h);
-        ctx.clip();
-
-        drawPrimary(ctx, thr);
-
-        // Reference line (called/published price; the range start for heat when there is no anchor)
-        if (ref !== undefined) {
-            ctx.strokeStyle = th.text;
-            ctx.globalAlpha = 0.45;
-            ctx.setLineDash([4, 3]);
-            ctx.beginPath(); ctx.moveTo(PAD.left, Math.round(thr) + 0.5); ctx.lineTo(X1, Math.round(thr) + 0.5); ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.globalAlpha = 1;
+        ctx.beginPath(); ctx.rect(g.l, manual ? g.top : 0, g.r - g.l, manual ? g.bottom - g.top : H); ctx.clip();
+        const shade = ctx.createLinearGradient(0, g.top, 0, g.bottom);
+        if (variant === 'hairline') {
+            shade.addColorStop(0, mix(main, 70)); shade.addColorStop(1, mix(main, 4));
+            g.stems.forEach(s => seg(s.x, s.y, s.x, g.bottom, h ? main : shade, [], h ? (s.t >= h.t ? 0.38 : 0.14) : 1, 1.5));
+        } else if (heat) {
+            // Green above the called price (range start without one), amber to red below, hard stop at the reference
+            shade.addColorStop(0, mix(pos, 22)); shade.addColorStop(off, mix(pos, 6)); shade.addColorStop(off, mix(neg, 5)); shade.addColorStop(1, mix(neg, 16));
+            const area = new Path2D(g.paths[0]), first = vis[0].t[0], last = vis[0].t[vis[0].t.length - 1];
+            area.lineTo(g.x(last), thr); area.lineTo(g.x(first), thr); area.closePath();
+            ctx.fillStyle = shade; ctx.fill(area);
+        } else {
+            shade.addColorStop(0, mix(main, variant === 'report' ? 16 : 26)); shade.addColorStop(1, mix(main, variant === 'report' ? 0 : 2));
+            ctx.fillStyle = shade; ctx.fill(new Path2D(g.areaPath));
         }
-
-        // Comparison series: dashed
-        ctx.lineWidth = 1.75;
-        ctx.setLineDash([3, 3.5]);
-        for (let i = m.lines.length - 1; i >= 1; i--) {
-            traceLine(ctx, i, strideIdx(i));
-            ctx.strokeStyle = cols[i];
-            ctx.stroke();
-        }
-        ctx.setLineDash([]);
-
-        // Wallet: average buy line, buys as up-triangles under the line, sells as down-triangles above it
-        if (m.avgBuy) {
-            const y = Math.round(yOf(m.avgBuy.v)) + 0.5;
-            ctx.strokeStyle = A.line;
-            ctx.lineWidth = 1.25;
-            ctx.setLineDash([1.5, 3]);
-            ctx.beginPath(); ctx.moveTo(PAD.left, y); ctx.lineTo(X1, y); ctx.stroke();
-            ctx.setLineDash([]);
-            drawRuns(ctx, X1 - 8, y < yTop + 16 ? y + 12 : y - 12, [{ p: 'Avg buy ', fill: th.muted }, { p: priceParts(m.avgBuy.price), fill: th.text, w: 500 }], 10.5, 'right');
-        }
-        for (const t of clusterTrades(m, xOfT, 10)) {
-            if (t.x < PAD.left - 8 || t.x > X1 + 8) continue;
-            const buy = t.kind === 'buy';
-            tri(ctx, t.x, yOf(t.v) + (buy ? 1 : -1) * t.size * 0.9, t.size, buy);
-            ctx.fillStyle = buy ? th.pos : th.neg;
-            ctx.fill();
-            ctx.strokeStyle = th.bg;
-            ctx.lineWidth = 1.25;
-            ctx.stroke();
-        }
-
-        // Event pills along the top, shortened when they'd collide, a bare dot if still colliding; the anchor gets the accent
-        const evs: { t: number; v: number; label: string; short?: string; acc?: boolean }[] = [
-            ...(m.anchor ? [{ t: m.anchor.t, v: m.anchor.v, label: ANCHOR_LABEL[m.anchor.kind], acc: true }] : []), ...m.events,
-        ];
-        const boxes: number[][] = [];
-        ctx.font = font(10.5, 500);
-        const fit_ = (lab: string, ex: number) => { const pw = ctx.measureText(lab).width + 16, L = Math.min(ex - 8, X1 - pw); return { pw, L, clash: boxes.some(bx => L < bx[1] + 8 && L + pw > bx[0]) }; };
-        evs.forEach(e => {
-            const ex = xOfT(e.t);
-            if (ex < PAD.left - 4 || ex > X1 + 4) return;
-            const ey = yOf(e.v);
-            let lab = e.label, f = fit_(lab, ex);
-            if (f.clash && e.short) { lab = e.short; f = fit_(lab, ex); }
-            if (!f.clash) {
-                boxes.push([f.L, f.L + f.pw]);
-                ctx.strokeStyle = th.text;
-                ctx.globalAlpha = 0.25;
-                ctx.lineWidth = 1;
-                ctx.beginPath(); ctx.moveTo(Math.round(ex) + 0.5, 25); ctx.lineTo(Math.round(ex) + 0.5, ey - 5); ctx.stroke();
-                ctx.globalAlpha = 1;
-                ctx.beginPath();
-                ctx.roundRect(f.L, 4, f.pw, 20, 10);
-                ctx.fillStyle = e.acc ? A.line : th.surface;
-                ctx.fill();
-                if (!e.acc) { ctx.strokeStyle = th.border; ctx.stroke(); }
-                ctx.font = font(10.5, 500);
-                ctx.fillStyle = e.acc ? onColor(A.line) : th.text;
-                ctx.textAlign = 'left';
-                ctx.fillText(lab, f.L + 8, 14);
-            }
-            ctx.beginPath();
-            ctx.arc(ex, ey, 3, 0, Math.PI * 2);
-            ctx.fillStyle = th.bg;
-            ctx.fill();
-            ctx.strokeStyle = th.text;
-            ctx.lineWidth = 1.25;
-            ctx.stroke();
+        if (o.anchor) seg(o.anchor.x, g.top, o.anchor.x, g.bottom, '#FF8600', [4, 4], 1, 1.5);
+        o.events.forEach(e => seg(e.x, 28, e.x, e.y, dim, [1, 3], 0.6));
+        if (o.avg) seg(g.l, o.avg.y, g.r, o.avg.y, pos, [6, 4], 0.8);
+        const heatStroke = ctx.createLinearGradient(0, g.top, 0, g.bottom);
+        heatStroke.addColorStop(0, pos); heatStroke.addColorStop(off, pos); heatStroke.addColorStop(off, '#FF8600'); heatStroke.addColorStop(1, neg);
+        drawOrder.forEach(i => {   // back to front so the focused series sits on top
+            const on = i === activeIdx;
+            ctx.setLineDash(lines[i].line === 'dotted' ? [1.5, 5] : []);
+            ctx.strokeStyle = heat && on ? heatStroke : colors[i]; ctx.lineWidth = on ? w : 1.5; ctx.globalAlpha = on ? 1 : 0.62;
+            ctx.stroke(new Path2D(g.paths[i]));
         });
-
-        // "Called at $x · date" stamp over the data
-        if (ref !== undefined && thr > yTop - 20 && thr < Y1 + 20) {
-            const since = m.anchor ? stats.since_anchor_pct : null, sinceTxt = since == null ? '' : ` · ${fmtPct(since)} since ${ANCHOR_LABEL[m.anchor!.kind].toLowerCase()}`;
-            const runs: Run[] = m.anchor
-                ? [{ p: `${ANCHOR_LABEL[m.anchor.kind]} at `, fill: th.muted }, { p: priceParts(m.anchor.price), fill: th.text, w: 500 }, { p: ` · ${fmtStamp(m.anchor.t)}`, fill: th.muted }, ...(since == null ? [] : [{ p: sinceTxt, fill: since >= 0 ? th.pos : th.neg, w: 500 }])]
-                : [{ p: 'Range start', fill: th.muted }];
-            ctx.font = font(10.5);
-            const wid = runs.reduce((acc, r) => acc + ctx.measureText(typeof r.p === 'string' ? r.p : partsText(r.p)).width, 0) + 16;
-            const cy = thr > Y1 - 34 ? thr - 17 : thr + 17;
-            ctx.beginPath();
-            ctx.roundRect(PAD.left + 6, cy - 10, wid, 20, 6);
-            ctx.globalAlpha = 0.92;
-            ctx.fillStyle = th.bg;
-            ctx.fill();
+        ctx.setLineDash([]); ctx.globalAlpha = 1;
+        if (variant === 'report') {
+            const flip = g.peak.x - g.l < 72;
+            dot(g.peak.x, g.peak.y, 4, main, bg, 1.5);
+            text(lines.length > 1 ? g.peak.pctLabel : g.peak.rawPrice, g.peak.x + (flip ? 8 : -8), Math.max(g.top + 10, g.peak.y - 10), `500 11px ${mono}`, main, flip ? 'left' : 'right');
+        }
+        if (h) {
+            seg(h.hx, g.top, h.hx, g.bottom, main, [], 1, 1.5);
+            ctx.globalAlpha = 0.75;
+            h.ys.filter(p => !p.focus).forEach(p => dot(h.hx, p.y, 3.5, col(p.color)));
             ctx.globalAlpha = 1;
-            ctx.strokeStyle = th.border;
-            ctx.lineWidth = 1;
-            ctx.stroke();
-            drawRuns(ctx, PAD.left + 14, cy, runs, 10.5);
-            if (m.anchor) {
-                ctx.beginPath();
-                ctx.arc(xOfT(m.anchor.t), thr, 4, 0, Math.PI * 2);
-                ctx.fillStyle = th.bg;
-                ctx.fill();
-                ctx.strokeStyle = th.text;
-                ctx.lineWidth = 1.5;
-                ctx.stroke();
+            dot(h.hx, h.hy1, 5.5, bg, main, 2);
+        }
+        o.trades.forEach(tr => {
+            const p = new Path2D(tr.d);
+            ctx.fillStyle = tr.kind === 'buy' ? pos : neg; ctx.fill(p);
+            ctx.strokeStyle = bg; ctx.lineWidth = 1.5; ctx.stroke(p);
+        });
+        ctx.restore();
+
+        g.yTicks.forEach(y => text(y.label, 0, y.top, `400 12px ${mono}`, dim));
+        g.xTicks.forEach(x => text(x.label, x.left, H - 8, `400 12px ${mono}`, dim, 'center'));
+        const pillFont = `500 12px ${sans}`;
+        o.events.forEach(e => {
+            if (!e.pill) return;
+            const pw = width(e.pill.text, pillFont) + 32, x = e.pill.cx - pw / 2;
+            box(x, 4, pw, 24, 12, surf, hair);
+            dot(x + 13, 16, 3, '#AEB8FE');
+            text(e.pill.text, x + 22, 16, pillFont, ink);
+        });
+        if (o.anchor) {
+            const pw = width(o.anchor.label, pillFont) + 20, x = o.anchor.flip ? o.anchor.labelX - pw : o.anchor.labelX;
+            box(x, 4, pw, 24, 12, '#FF8600');
+            text(o.anchor.label, x + 10, 16, pillFont, '#27187E');
+            const s = o.anchor.since;
+            if (s && inView(lastT) && s.y >= g.top && s.y <= g.bottom) {
+                const sw = width(s.text, pillFont) + 20;
+                box(s.x - 10 - sw, s.y - 31, sw, 24, 12, s.up ? pos : neg);
+                text(s.text, s.x - 10 - sw + 10, s.y - 19, pillFont, bg);
+            }
+        }
+        if (o.avg && o.avg.y >= g.top && o.avg.y <= g.bottom) {
+            const aw = width(o.avg.label, `400 11px ${mono}`) + 14;
+            box(g.l, o.avg.y - 10, aw, 20, 6, bg, pos);
+            text(o.avg.label, g.l + 7, o.avg.y, `400 11px ${mono}`, pos);
+        }
+        if (h) {
+            const tip = tooltipPos(h.hx, W, h.hy1, H);
+            box(tip.left, tip.top, 184, 36 + 24 * h.rows.length, 10, surf, hair);
+            text(h.date, tip.left + 12, tip.top + 18, `400 12px ${sans}`, dim);
+            h.rows.forEach((r, j) => {
+                const y = tip.top + 41 + j * 24;
+                dot(tip.left + 15.5, y, 3.5, col(r.color));
+                text(r.label, tip.left + 27, y, `500 13px ${sans}`, ink);
+                text(r.value, tip.left + 172, y, `400 13px ${mono}`, ink, 'right');
+            });
+            if (hoverHint) {
+                const hw = width(hoverHint, pillFont) + 24, y = Math.min(h.hy1 + 20, g.bottom - 36);
+                box(h.hx + 14, y, hw, 28, 14, surf, hair);
+                text(hoverHint, h.hx + 26, y + 14, pillFont, css('--text-secondary'));
             }
         }
         ctx.restore();
-
-        // Reference price badge on the axis (outside the clip)
-        if (ref !== undefined && thr > yTop - 10 && thr < Y1 + 10) {
-            ctx.beginPath();
-            ctx.roundRect(X1 + 4, thr - 10, PAD.right - 6, 20, 6);
-            ctx.fillStyle = th.surface;
-            ctx.fill();
-            ctx.strokeStyle = th.border;
-            ctx.lineWidth = 1;
-            ctx.stroke();
-            if (m.pct) drawRuns(ctx, X1 + 4 + (PAD.right - 6) / 2, thr, [{ p: fmtPct(ref), fill: th.text, w: 500, mono: true }], 10.5, 'center');
-            else axisPrice(ctx, X1 + 4 + (PAD.right - 6) / 2, thr, refPrice, nt.step / 10, 10.5, 'center', th.text, 500);
-        }
+        return settling || k < 1;
     };
 
-    // ---------- layer 2 ----------
-    const drawOverlay = () => {
-        const ctx = dynamicCanvasRef.current!.getContext('2d')!;
-        const { w, h } = size.current;
-        ctx.clearRect(0, 0, w, h);
-        if (!mouse.current || drag.current) return;
-        const X1 = x1(), p = probe(m, tOfX(mouse.current.x)), hx = xOfT(p.t);
-        if (hx < PAD.left || hx > X1) return;
-
-        ctx.strokeStyle = th.text;
-        ctx.globalAlpha = 0.2;
-        ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.moveTo(Math.round(hx) + 0.5, yTop); ctx.lineTo(Math.round(hx) + 0.5, yBot()); ctx.stroke();
-        ctx.globalAlpha = 1;
-        const ys = m.lines.map(l => yOf(l.y[nearest(l.t, p.t)]));
-        ys.forEach((y, i) => {
-            ctx.beginPath();
-            ctx.arc(hx, y, i ? 3.5 : 4.5, 0, Math.PI * 2);
-            ctx.fillStyle = i ? cols[i] : dark ? '#FFFFFF' : th.text;
-            ctx.fill();
-            ctx.strokeStyle = th.bg;
-            ctx.lineWidth = 2;
-            ctx.stroke();
-        });
-
-        // Table tooltip
-        const pctFill = (v: number) => (v >= 0 ? th.pos : th.neg);
-        const rows: { dot?: string; lead: string; runs: Run[] }[] = m.pct
-            ? p.rows.map(r => ({ dot: cols[r.line], lead: r.label, runs: [{ p: priceParts(r.price), fill: th.text, mono: true, w: 500 }, { p: '  ' + fmtPct(r.pct), fill: pctFill(r.pct), mono: true, w: 500 }] }))
-            : [{ lead: `${p.rows[0].label} price`, runs: [{ p: priceParts(p.rows[0].price), fill: th.text, mono: true, w: 500 }] }, { lead: sinceLabel, runs: [{ p: fmtPct(p.rows[0].pct), fill: pctFill(p.rows[0].pct), mono: true, w: 500 }] }];
-        const title = data.resolution === 'day' ? `${fmtDay(p.t)}, ${new Date(p.t * 1000).getUTCFullYear()}` : fmtStamp(p.t);
-        const rowW = (r: { lead: string; dot?: string; runs: Run[] }) => {
-            ctx.font = font(11.5, r.dot ? 500 : 400);
-            const lead = ctx.measureText(r.lead).width;
-            ctx.font = font(11.5, 500, true);
-            return lead + r.runs.reduce((acc, x) => acc + ctx.measureText(typeof x.p === 'string' ? x.p : partsText(x.p)).width, 0) + (r.dot ? 52 : 40);
-        };
-        const tw = Math.max(168, ...rows.map(rowW)), tH = 38 + rows.length * 18;
-        let tx = hx + 14; if (tx + tw > X1) tx = hx - 14 - tw;
-        const ty = Math.max(yTop, Math.min(ys[0] - tH - 12, yBot() - tH));
-        ctx.beginPath();
-        ctx.roundRect(tx, ty, tw, tH, 10);
-        ctx.fillStyle = th.surface;
-        ctx.fill();
-        ctx.strokeStyle = th.border;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.textBaseline = 'middle';
-        ctx.textAlign = 'left';
-        ctx.font = font(12, 600);
-        ctx.fillStyle = th.text;
-        ctx.fillText(title, tx + 12, ty + 16);
-        ctx.beginPath(); ctx.moveTo(tx, ty + 30.5); ctx.lineTo(tx + tw, ty + 30.5); ctx.strokeStyle = th.border; ctx.stroke();
-        rows.forEach((r, j) => {
-            const yy = ty + 45 + j * 18;
-            if (r.dot) { ctx.beginPath(); ctx.arc(tx + 16, yy, 3.5, 0, Math.PI * 2); ctx.fillStyle = r.dot; ctx.fill(); }
-            ctx.font = font(11.5, r.dot ? 500 : 400);
-            ctx.fillStyle = r.dot ? th.text : th.muted;
-            ctx.textAlign = 'left';
-            ctx.fillText(r.lead, tx + (r.dot ? 26 : 12), yy);
-            drawRuns(ctx, tx + tw - 12, yy, r.runs, 11.5, 'right');
-        });
+    // A range tab picks the data window (the % values rebase to its first close) and eases the view to fill it
+    const pick = (r: string) => {
+        setRange(r);
+        fit((rangeFrom(m, r) - m.t0) / m.dt);
     };
-
-    // ---------- frame loop ----------
-    const tick = (now: number) => {
-        frame.current = 0;
-        const dtSec = Math.min(1 / 30, (now - lastTime.current) / 1000);
-        lastTime.current = now;
-        let moving = false;
-        for (const s of drag.current ? [span.current] : [center.current, span.current]) {
-            if (Math.abs(s.to - s.x) > 1e-3 || Math.abs(s.v) > 1e-2) { stepSpring(s, dtSec); moving = true; }
-            else { s.x = s.to; s.v = 0; }
-        }
-        if (easeY(dtSec)) moving = true;
-        if (moving || bgDirty.current) { drawBackground(); bgDirty.current = false; }
-        drawOverlay();
-        if (moving) frame.current = requestAnimationFrame(tick);
-    };
-    const schedule = (bg = false) => {
-        if (bg) bgDirty.current = true;
-        if (!frame.current) { lastTime.current = performance.now(); frame.current = requestAnimationFrame(tick); }
-    };
-
-    // Any manual zoom/pan clears the highlighted range tab
-    const clearRange = () => { if (rangeRef.current !== null) { rangeRef.current = null; setActiveRange(null); } };
-
-    const selectRange = (label: string, secs: number) => {
-        rangeRef.current = label;
-        setActiveRange(label);
-        span.current.to = clampSpan(secs / dt);
-        center.current.to = clampCenter(n, span.current.to);   // anchor to the latest data
-        schedule(true);
-    };
-
-    useEffect(() => {
-        center.current = { x: n / 2, v: 0, to: n / 2 };
-        span.current = { x: n, v: 0, to: n };
-        yRange.current.ready = false;
-        rangeRef.current = 'All';
-        setActiveRange('All');
-        const wrap = wrapRef.current!;
-
-        // next/font exposes the real (hashed) family names as CSS variables; canvas needs the literal name
-        const css = getComputedStyle(document.documentElement);
-        fonts.current = {
-            sans: css.getPropertyValue('--font-geist-sans').trim() || 'sans-serif',
-            mono: css.getPropertyValue('--font-geist-mono').trim() || 'monospace',
-        };
-        document.fonts.ready.then(() => schedule(true));
-
-        const ro = new ResizeObserver(([entry]) => {
-            size.current = { w: entry.contentRect.width, h: entry.contentRect.height };
-            fit(bgCanvasRef.current!);
-            fit(dynamicCanvasRef.current!);
-            schedule(true);
-        });
-        ro.observe(wrap);
-
-        const onWheel = (e: WheelEvent) => {
-            e.preventDefault();
-            clearRange();
-            const c = center.current, s = span.current;
-            if (!e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-                const dx = Math.max(-MAX_WHEEL, Math.min(MAX_WHEEL, e.deltaX));
-                const wanted = c.to + (dx / plotW()) * s.to;
-                c.to = clampCenter(wanted, s.to);
-                if (wanted !== c.to) bump(c, (wanted - c.to) * 5, s.to);
-            } else {
-                const dy = Math.max(-MAX_WHEEL, Math.min(MAX_WHEEL, e.deltaY));
-                const k = Math.exp(dy * (e.ctrlKey ? 0.01 : 0.003));
-                const rect = wrap.getBoundingClientRect();
-                const anchor = uOf(e.clientX - rect.left);
-                const f = (anchor - viewA()) / s.x;
-                const wanted = s.to * k;
-                s.to = clampSpan(wanted);
-                if (wanted !== s.to) bump(s, s.to * (k - 1) * 5, s.to);
-                c.to = clampCenter(anchor - s.to * (f - 0.5), s.to);
-            }
-            schedule(true);
-        };
-        wrap.addEventListener('wheel', onWheel, { passive: false });
-
-        return () => {
-            ro.disconnect();
-            wrap.removeEventListener('wheel', onWheel);
-            cancelAnimationFrame(frame.current);
-            frame.current = 0;
-        };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [m, dark, spec.theme.accent, variant]);
-
-    const local = (e: React.PointerEvent<HTMLCanvasElement>) => {
-        const rect = e.currentTarget.getBoundingClientRect();
-        return { x: e.clientX - rect.left, y: e.clientY - rect.top };
-    };
-    const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-        e.currentTarget.setPointerCapture(e.pointerId);
-        center.current.v = 0;
-        drag.current = { x: local(e).x, c: center.current.x, t: performance.now() };
-        schedule();
-    };
-    const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-        mouse.current = local(e);
-        const d = drag.current;
-        if (!d) return schedule();
-        clearRange();
-        const s = span.current.x;
-        const raw = d.c - ((mouse.current.x - d.x) / plotW()) * s;
-        const bounded = clampCenter(raw, s);
-        const next = bounded + rubber(raw - bounded, s);
-        const now = performance.now();
-        const inst = (next - center.current.x) / (Math.max(1, now - d.t) / 1000);
-        center.current.v = 0.8 * inst + 0.2 * center.current.v;
-        center.current.x = center.current.to = next;
-        d.t = now;
-        schedule(true);
-    };
-    const onPointerUp = () => {
-        const d = drag.current;
-        if (!d) return;
-        const c = center.current;
-        if (performance.now() - d.t > 80) c.v = 0;
-        c.to = clampCenter(c.x + c.v * FLING, span.current.to);
-        drag.current = null;
-        schedule(true);
-    };
-
-    const price = splitPrice(stats.last);
-    const pnl = (v: number) => ({ v: fmtSignedUsd(v), c: v >= 0 ? th.pos : th.neg });
-    const statRow: { l: string; v: Part[] | string; c?: string }[] = [
-        { l: sinceLabel, v: fmtPct(since), c: since >= 0 ? th.pos : th.neg },
-        { l: volumeLabel(spec), v: fmtVolume(stats.volume_24h) },
-        m.anchor ? { l: ANCHOR_LABEL[m.anchor.kind], v: `${fmtDay(m.anchor.t)}, ${new Date(m.anchor.t * 1000).getUTCFullYear()}` } : { l: 'Range', v: `${fmtDay(m.t0)} – ${fmtDay(m.t1)}` },
-        ...(m.wallet ? [{ l: 'Realized', ...pnl(m.wallet.realized) }, { l: 'Unrealized', ...pnl(m.wallet.unrealized) }] : []),
-    ];
 
     return (
-        <div className={embed ? 'w-full h-full flex flex-col select-none tabular-nums' : 'w-full max-w-4xl rounded-2xl border select-none tabular-nums'}
-            style={{ background: th.bg, borderColor: th.border, color: th.text, fontFamily: 'var(--font-geist-sans)' }}>
-            <div className="px-[22px] pt-[22px]">
-                <div className="flex items-baseline justify-between gap-4">
-                    <div className="text-base font-medium">{spec.title}</div>
-                    {m.lines.length > 1 && (
-                        <div className="flex gap-4 text-xs shrink-0" style={{ color: th.muted }}>
-                            {m.lines.map((l, i) => (
-                                <span key={i} className="flex items-center gap-1.5">
-                                    <span className="inline-block w-4 border-t-2" style={{ borderColor: cols[i], borderTopStyle: i ? 'dashed' : 'solid' }} />{l.label}
-                                </span>
-                            ))}
-                        </div>
-                    )}
+        <div className={`pl pl-card${transparent ? ' pl-card--clear' : ''}${borderless ? ' pl-card--borderless' : ''}${fill ? ' pl-card--fill' : ''}`} data-theme={spec.theme.mode}>
+            <div className="pl-row">
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, minWidth: 0 }}>
+                    {showTitle && <span className="pl-title">{spec.title}</span>}
+                    <span className="pl-subtitle">{subtitle}</span>
+                    {tag && <span className="pl-tag"><Sparkles size={12} />{tag}</span>}
                 </div>
-                <div className="flex gap-10 mt-4 flex-wrap">
-                    <div>
-                        <div className="text-xs" style={{ color: th.muted }}>{m.lines.length > 1 ? `${m.lines[0].label} price` : 'Price'}</div>
-                        <div className="text-[19px] font-medium tracking-[-0.02em] mt-1.5">
-                            <span style={{ color: price.dimHead ? th.dim : th.text }}><Parts p={price.head} /></span>
-                            <span style={{ color: price.dimHead ? th.text : th.dim }}><Parts p={price.tail} /></span>
-                        </div>
+                {showToolbar && (
+                    <div className="pl-tools">
+                        {ranges.length > 1 && (
+                            <div className="pl-seg" role="group" aria-label="Range">
+                                {ranges.map(r => (
+                                    <button key={r} type="button" aria-pressed={r === range && !zoomed} onClick={() => pick(r)}>{r}</button>
+                                ))}
+                            </div>
+                        )}
+                        {chartId && <a className="pl-dl" href={`/api/render/${encodeURIComponent(chartId)}?size=card`} download={`${chartId}.png`} aria-label="Download image"><Download size={16} /></a>}
                     </div>
-                    {statRow.map(s => (
-                        <div key={s.l}>
-                            <div className="text-xs" style={{ color: th.muted }}>{s.l}</div>
-                            <div className="text-[19px] font-medium tracking-[-0.01em] mt-1.5" style={{ color: s.c }}>{typeof s.v === 'string' ? s.v : <Parts p={s.v} />}</div>
-                        </div>
-                    ))}
-                </div>
-                <div className="flex gap-[22px] mt-5" role="tablist">
-                    {tabs.map(([label, secs]) => {
-                        const act = activeRange === label;
-                        return (
-                            <button key={label} role="tab" aria-selected={act} onClick={() => selectRange(label, secs)}
-                                className="text-[13px] pb-1.5 border-b-2 transition-colors"
-                                style={{ color: act ? th.text : th.muted, fontWeight: act ? 500 : 400, borderColor: act ? A.line : 'transparent' }}>
-                                {label}
-                            </button>
-                        );
-                    })}
-                </div>
-            </div>
-
-            <div ref={wrapRef} className={embed ? 'relative flex-1 min-h-40 mx-[22px] mt-2' : 'relative h-72 mx-[22px] mt-2'}>
-                <canvas ref={bgCanvasRef} className="absolute inset-0 w-full h-full" />
-                <canvas
-                    ref={dynamicCanvasRef}
-                    onPointerDown={onPointerDown}
-                    onPointerMove={onPointerMove}
-                    onPointerUp={onPointerUp}
-                    onPointerCancel={onPointerUp}
-                    onPointerLeave={() => { mouse.current = null; schedule(); }}
-                    onDoubleClick={() => selectRange('All', Infinity)}
-                    className="absolute inset-0 w-full h-full cursor-crosshair active:cursor-grabbing touch-none"
-                />
-            </div>
-
-            <div className="flex justify-between items-center px-[22px] pb-[18px] pt-3 text-[10.5px]" style={{ color: th.muted }}>
-                <span>Data by CoinGecko API</span>
-                {wordmark && (
-                    <span className="flex items-center gap-1.5 text-[11.5px] font-semibold" style={{ color: th.text }}>
-                        <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
-                            <path d="M1.5 9.5 L6 5 L9 7.5 L14.5 2" fill="none" stroke={A.line} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                        </svg>
-                        plotline
-                    </span>
                 )}
             </div>
+
+            {showReadouts && <div className={`pl-readouts${animateIn ? ' pl-settle' : ''}`}>
+                {lines.map((l, i) => {
+                    const body = (
+                        <>
+                            <span className="pl-sym"><span className="pl-dot" style={{ background: l.color }} />{l.label}</span>
+                            <span style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
+                                <span className="pl-price">
+                                    <span className="pl-price-dim">{l.price.muted}</span>{l.price.strong}<span className="pl-price-dim">{l.price.tail}</span>
+                                </span>
+                                <span className="pl-change" style={{ color: l.change >= 0 ? 'var(--positive)' : 'var(--negative)' }}>{fmtPct(l.change)}</span>
+                            </span>
+                        </>
+                    );
+                    return lines.length > 1 ? (
+                        <button key={l.label} type="button" className="pl-readout pl-readout-btn" aria-pressed={i === activeIdx}
+                            data-dim={i !== activeIdx || undefined} onClick={() => setFocus(i)}>
+                            {body}
+                        </button>
+                    ) : (
+                        <div key={l.label} className="pl-readout">{body}</div>
+                    );
+                })}
+                {wallet && (
+                    <span className="pl-wallet">
+                        <Wallet size={14} />
+                        <span>{`${wallet.address.slice(0, 4)}…${wallet.address.slice(-4)}`}</span>
+                        <span style={{ color: wallet.realized >= 0 ? 'var(--positive)' : 'var(--negative)' }}>{partsText(fmtSignedUsd(wallet.realized))} realized</span>
+                        <span style={{ color: 'var(--text-tertiary)' }}>·</span>
+                        <span style={{ color: wallet.unrealized >= 0 ? 'var(--positive)' : 'var(--negative)' }}>{partsText(fmtSignedUsd(wallet.unrealized))} unrealized</span>
+                    </span>
+                )}
+            </div>}
+
+            <div ref={plotRef} className="pl-plot" style={fill ? { flex: 1, minHeight: 160 } : { height: plotHeight }}>
+                <canvas ref={canvasRef} aria-hidden className="absolute inset-0 size-full cursor-crosshair touch-none" 
+                    {...bind} />
+            </div>
+
+            {showFooter && <div className="pl-footer">
+                <span className="pl-credit">Data by CoinGecko</span>
+                {wordmark && <a className="pl-mark" href="/" target="_top"><ChartSpline size={15} color={activeLine.color} />plotline</a>}
+            </div>}
         </div>
     );
 }

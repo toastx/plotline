@@ -17,7 +17,7 @@ const FACES = {
 } as const;
 const face = (f: keyof typeof FACES, size: Size) => `${size.static ? '' : `var(--font-${f}), `}'${FACES[f][0]}', ${FACES[f][1]}`;
 
-type Tone = { bg: string; ink: string; muted: string; grid: string; line: string; soft: string };
+export type Tone = { bg: string; ink: string; muted: string; grid: string; line: string; soft: string };
 /** A tone (page, ink, line colour, tint) as the scene's palette override, so shared overlays pick it up. */
 const lookOf = (t: Tone, dark: boolean, o: Look = {}): Look => ({
     dark, accent: t.line, ...o,
@@ -40,7 +40,7 @@ const endLabels = (S: Scene, g: Geo, o: { dx: number; fs: number; font?: FontRol
     });
 
 // ---------- paper: serif headline, one navy line on warm paper, the period after the anchor shaded ----------
-const PAPER: [Tone, Tone] = [
+export const PAPER: [Tone, Tone] = [
     { bg: '#FAF7F2', ink: '#1A1A1A', muted: '#5E5A54', grid: '#E2DDD4', line: '#1F3A68', soft: '#EEE8DD' },
     { bg: '#16140F', ink: '#EFE9DC', muted: '#A59F92', grid: '#2C2922', line: '#8FB0F0', soft: '#211E17' },
 ];
@@ -128,7 +128,7 @@ export const candle: Direction = (spec, data, size, hover) => {
 };
 
 // ---------- hatch: black and grey only; meaning from dashes, hatching and numbered footnotes ----------
-const HATCH: [Tone, Tone] = [
+export const HATCH: [Tone, Tone] = [
     { bg: '#FFFFFF', ink: '#000000', muted: '#444444', grid: '#D4D4D4', line: '#000000', soft: '#F2F2F2' },
     { bg: '#000000', ink: '#FFFFFF', muted: '#BBBBBB', grid: '#3A3A3A', line: '#FFFFFF', soft: '#161616' },
 ];
@@ -672,7 +672,7 @@ export const split: Direction = (spec, data, size, hover) => {
 export const STYLES: Record<Variant, Direction> = {
     hairline, heat, report, paper, candle, hatch, margin, lime, cobalt, yellow, mint, bubble, strip, rule, block, split,
 };
-/** The variants the interactive `PlotlineChart` and `plotline-svg.ts` draw; every other variant comes from this registry. */
+/** The variants the canvas chart and `plotline-svg.ts` draw; every other variant comes from this registry. */
 export const PLOTLINE_VARIANTS: ReadonlySet<Variant> = new Set(['heat', 'hairline', 'report']);
 /** True for the names in the registry, so `?style=` only ever selects a real renderer. */
 export const isStyle = (s: string | null): s is Variant => s !== null && Object.hasOwn(STYLES, s);

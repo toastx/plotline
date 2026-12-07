@@ -20,6 +20,7 @@ const SEARCH_TTL: Duration = Duration::from_secs(600);
 const COIN_TTL: Duration = Duration::from_secs(3_600);
 const WALLET_TTL: Duration = Duration::from_secs(60);
 const MAX_PAGES: usize = 8;
+const MAX_CANDLES: i64 = 3_000;
 const HOURLY_CHUNK_SECS: i64 = 100 * 86_400;
 
 impl Resolution {
@@ -33,15 +34,12 @@ impl Resolution {
         }
     }
 
-    /// Picks the finest resolution that keeps a range within ~1000 candles.
+    /// Picks the finest resolution that keeps a range within [`MAX_CANDLES`].
     pub fn pick(span_secs: i64) -> Self {
-        const DAY: i64 = 86_400;
-        match span_secs {
-            s if s <= 10 * DAY => Self::M15,
-            s if s <= 41 * DAY => Self::Hour,
-            s if s <= 166 * DAY => Self::H4,
-            _ => Self::Day,
-        }
+        [Self::M15, Self::Hour, Self::H4]
+            .into_iter()
+            .find(|r| span_secs / r.secs() <= MAX_CANDLES)
+            .unwrap_or(Self::Day)
     }
 
     /// OHLCV `(timeframe, aggregate)` path/query parameters.
@@ -440,14 +438,12 @@ mod tests {
     #[test]
     fn picker_boundaries() {
         let d = 86_400;
-        assert_eq!(Resolution::pick(10 * d), Resolution::M15);
-        assert_eq!(Resolution::pick(10 * d + 1), Resolution::Hour);
-        assert_eq!(Resolution::pick(11 * d), Resolution::Hour);
-        assert_eq!(Resolution::pick(41 * d), Resolution::Hour);
-        assert_eq!(Resolution::pick(42 * d), Resolution::H4);
-        assert_eq!(Resolution::pick(166 * d), Resolution::H4);
-        assert_eq!(Resolution::pick(167 * d), Resolution::Day);
-        assert_eq!(Resolution::pick(730 * d), Resolution::Day);
+        assert_eq!(Resolution::pick(31 * d), Resolution::M15);
+        assert_eq!(Resolution::pick(32 * d), Resolution::Hour);
+        assert_eq!(Resolution::pick(125 * d), Resolution::Hour);
+        assert_eq!(Resolution::pick(126 * d), Resolution::H4);
+        assert_eq!(Resolution::pick(500 * d), Resolution::H4);
+        assert_eq!(Resolution::pick(501 * d), Resolution::Day);
     }
 
     #[test]

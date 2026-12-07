@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import type { ChartData, ChartSpec } from "@plotline/types";
-import PlotlineChart from "@/components/charts/PlotlineChart";
+import MultiLayerCanvas from "@/components/dashboard/MultiLayerCanvas";
 import { getChartDataOnce, getChartOnce } from "@/lib/api";
 
 // The Claude Design "Plotline Chart Style" board, rendered from the built-in demo charts.
@@ -28,7 +28,7 @@ export default async function ChartStylePage() {
         {frames.map(f => (
           <div key={f.label} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <span style={{ font: "400 12px/16px var(--font-geist-mono)", color: "#5B5294" }}>{f.label}</span>
-            <PlotlineChart spec={f.spec} data={f.data} wordmark chartId={f.id} hoverT={f.hoverT} hoverHint={f.hoverHint} />
+            <MultiLayerCanvas spec={f.spec} data={f.data} wordmark chartId={f.id} hoverT={f.hoverT} hoverHint={f.hoverHint} />
           </div>
         ))}
       </div>

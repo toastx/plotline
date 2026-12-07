@@ -62,6 +62,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let pool = config.database_url.as_deref().map(db::connect).transpose()?;
+    let pool_handle = pool.clone();
     if pool.is_none() {
         tracing::warn!("DATABASE_URL is not set: routes that need the database return 503");
     }
@@ -92,6 +93,39 @@ async fn main() -> anyhow::Result<()> {
 
     let listener = tokio::net::TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port))).await?;
     info!(port, "listening");
-    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
+    if let Some(pool) = pool_handle {
+        pool.close().await;
+    }
     Ok(())
+}
+
+/// Resolves on Ctrl-C, SIGTERM (unix) or after `SHUTDOWN_AFTER_SECS` (unset = never). The server
+/// then stops accepting connections and lets in-flight requests finish.
+async fn shutdown_signal() {
+    let ttl = std::env::var("SHUTDOWN_AFTER_SECS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok());
+    let ttl = async {
+        match ttl {
+            Some(secs) => tokio::time::sleep(Duration::from_secs(secs)).await,
+            None => std::future::pending().await,
+        }
+    };
+    #[cfg(unix)]
+    let term = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sig) => sig.recv().await,
+            Err(_) => std::future::pending().await,
+        };
+    };
+    #[cfg(not(unix))]
+    let term = std::future::pending::<()>();
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => info!(reason = "signal", "shutting down"),
+        _ = term => info!(reason = "signal", "shutting down"),
+        _ = ttl => info!(reason = "ttl", "TTL reached, shutting down"),
+    }
 }

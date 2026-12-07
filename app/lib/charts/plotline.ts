@@ -74,11 +74,11 @@ export type Geometry = ReturnType<typeof geometry>;
 
 /**
  * Scales, ticks, line paths and the series-1 stems for a `W`×`H` plot spanning `from`..`to` (unix seconds).
- * `refs` are extra % values the y range must include (e.g. the average buy line).
+ * `refs` are extra % values the y range must include (e.g. the average buy line); `hull` fixes the y range instead (manual y zoom).
  */
-export function geometry(lines: PlotLine[], from: number, to: number, W: number, H: number, refs: readonly number[] = [], focus = 0) {
-    let mn = 0, mx = 0;
-    for (const v of [...lines.flatMap(l => l.pct), ...refs]) { if (v < mn) mn = v; if (v > mx) mx = v; }
+export function geometry(lines: PlotLine[], from: number, to: number, W: number, H: number, refs: readonly number[] = [], focus = 0, hull?: readonly [number, number]) {
+    let [mn, mx] = hull ?? [0, 0];
+    if (!hull) for (const v of [...lines.flatMap(l => l.pct), ...refs]) { if (v < mn) mn = v; if (v > mx) mx = v; }
     const span = mx - mn || 1;
     const step = STEPS.find(s => span / s <= 4) ?? 20000;
     const lo = mn - span * 0.08, hi = mx + span * 0.04;
@@ -92,12 +92,12 @@ export function geometry(lines: PlotLine[], from: number, to: number, W: number,
         .map(k => ({ left: x(k.t), label: k.label }))
         .filter(k => k.left > l + 24 && k.left < r - 24);
 
-    // ~2 points per px is plenty for the line; stems sit ~8px apart like the design
+    // ~2 points per px is plenty for the line; stems sit ~3px apart like design 2a
     const path = (p: PlotLine) => thin(p.t.length, Math.ceil(W / 2)).map((j, k) => `${k ? 'L' : 'M'}${x(p.t[j]).toFixed(1)} ${y(p.pct[j]).toFixed(1)}`).join('');
     const paths = lines.map(path);
     const s1 = lines[focus] ?? lines[0];
     const p1 = paths[focus] ?? paths[0];
-    const stems = thin(s1.t.length, Math.max(8, Math.floor((r - l) / 8))).map(j => ({ t: s1.t[j], x: x(s1.t[j]), y: y(s1.pct[j]) }));
+    const stems = thin(s1.t.length, Math.max(8, Math.floor((r - l) / 3))).map(j => ({ t: s1.t[j], x: x(s1.t[j]), y: y(s1.pct[j]) }));
     const areaPath = `${p1}L${x(s1.t[s1.t.length - 1]).toFixed(1)} ${bottom.toFixed(1)}L${x(s1.t[0]).toFixed(1)} ${bottom.toFixed(1)}Z`;
     const pk = s1.pct.indexOf(Math.max(...s1.pct));
     const peak = {
