@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { Activity, Calendar, Check, FileBarChart, Flame, MapPin, MessageSquare, Plus, Wallet, X } from 'lucide-react';
-import type { AnchorKind, ChartSpec, LineStyle, SeriesSpec, SeriesTheme, TokenResult, Variant } from '@plotline/types';
+import { Calendar, Check, MapPin, MessageSquare, Palette, Plus, Wallet, X } from 'lucide-react';
+import type { AnchorKind, ChartData, ChartSpec, LineStyle, SeriesSpec, SeriesTheme, TokenResult } from '@plotline/types';
 import { Button, Chip, TextField, TokenLogo } from '@/components/ui/core';
 import { AccentPicker, DateRangePicker, SegmentedControl, type RangePreset } from '@/components/ui/forms';
-import { LineChart, type MiniSeries } from '@/components/ui/LineChart';
+import DirectionChart from '@/components/charts/DirectionChart';
+import { EMBED } from '@/lib/charts/directions';
+import { STYLES } from '@/lib/charts/styles';
 import { Popover, TokenSearch, useDismiss, type TokenOption } from '@/components/ui/overlays';
 import { fmtDay } from '@/lib/charts/model';
 import { resolveSeriesStyles } from '@/lib/charts/plotline';
@@ -17,7 +19,7 @@ import {
 export type Edit = (fn: (s: ChartSpec) => ChartSpec) => void;
 export type OpenKey = 'style' | 'range' | 'anchor' | 'notes' | 'wallet' | 'theme' | 'add' | `swap:${number}` | null;
 
-const VARIANTS: { id: Variant; name: string; icon: typeof Flame }[] = [{ id: 'heat', name: 'Heat', icon: Flame }, { id: 'hairline', name: 'Hairline', icon: Activity }, { id: 'report', name: 'Report', icon: FileBarChart }];
+const VARIANTS = (Object.keys(STYLES) as ChartSpec['variant'][]).map(id => ({ id, name: id[0].toUpperCase() + id.slice(1) }));
 const PRESET_DAYS: Record<Exclude<RangePreset, 'Live'>, number> = { '7D': 7, '30D': 30, '90D': 90, '1Y': 365, '2Y': 730 };
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
@@ -77,13 +79,13 @@ function WalletMenu({ spec, edit }: { spec: ChartSpec; edit: Edit }) {
 }
 
 /** The spec as a row of chips. Each opens its popover; every change goes through `edit` (which re-previews). */
-export default function SpecChips({ spec, edit, open, setOpen, miniSeries, maxNote, onMaxNote }: {
+export default function SpecChips({ spec, edit, open, setOpen, preview, maxNote, onMaxNote }: {
     spec: ChartSpec;
     edit: Edit;
     open: OpenKey;
     setOpen: (k: OpenKey) => void;
-    /** Live mini-previews for the style picker. */
-    miniSeries: MiniSeries[];
+    /** The chart as it is now, drawn in every style in the picker (absent while it loads). */
+    preview?: { spec: ChartSpec; data: ChartData };
     /** Show the "Max 3 tokens. Swap one" pill (from the prompt, or from trying to add a fourth). */
     maxNote: boolean;
     onMaxNote: (v: boolean) => void;
@@ -139,17 +141,17 @@ export default function SpecChips({ spec, edit, open, setOpen, miniSeries, maxNo
 
     return (
         <div ref={ref} style={{ display: 'flex', gap: 8, justifyContent: 'center', alignItems: 'flex-start', flexWrap: 'wrap' }}>
-            {wrap(<Chip icon={v.icon} label={v.name} caret active={open === 'style'} onClick={() => toggle('style')} />, 'style', (
+            {wrap(<Chip icon={Palette} label={v.name} caret active={open === 'style'} onClick={() => toggle('style')} />, 'style', (
                 <Popover width={600} title="Style" onClose={() => setOpen(null)} padding={16}>
                     <span style={{ font: '400 12px/16px var(--font-mono)', color: 'var(--text-tertiary)', marginTop: -8 }}>Sets the look of the shared image card.</span>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12, maxHeight: 440, overflowY: 'auto', padding: 4, margin: -4 }}>
                         {VARIANTS.map(x => {
                             const cur = x.id === spec.variant;
                             return (
                                 <button key={x.id} type="button" onClick={() => { edit(s => ({ ...s, variant: x.id })); setOpen(null); }}
                                     style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 8, borderRadius: 16, cursor: 'pointer', background: 'transparent', color: 'inherit', textAlign: 'left', border: `1px solid ${cur ? 'var(--accent-secondary)' : 'var(--border-hairline)'}`, boxShadow: cur ? '0 0 0 4px var(--focus-halo)' : 'none' }}>
-                                    <div style={{ height: 96, borderRadius: 10, background: 'var(--surface-1)', padding: '12px 10px', boxSizing: 'border-box', display: 'flex', alignItems: 'center' }}>
-                                        <LineChart series={miniSeries} variant={x.id} width={168} height={72} />
+                                    <div style={{ aspectRatio: `${EMBED.W} / ${EMBED.H}`, borderRadius: 10, background: 'var(--surface-1)', overflow: 'hidden' }}>
+                                        {preview && <DirectionChart spec={{ ...preview.spec, variant: x.id }} data={preview.data} size={{ ...EMBED, id: `pick-${x.id}` }} />}
                                     </div>
                                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 4px', height: 20 }}>
                                         <span style={{ font: '500 13px/16px var(--font-sans)' }}>{x.name}</span>

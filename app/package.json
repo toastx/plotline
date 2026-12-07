@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --test lib/charts/model.test.ts lib/charts/plotline.test.ts lib/client-api.test.ts lib/client-api.anon.test.ts lib/prompt-fix.test.ts"
+    "test": "node --test lib/charts/model.test.ts lib/charts/plotline.test.ts lib/charts/layout.test.ts lib/client-api.test.ts lib/client-api.anon.test.ts lib/prompt-fix.test.ts"
   },
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2",
