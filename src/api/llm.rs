@@ -89,6 +89,11 @@ pub fn cache_key(prompt: &str, today: NaiveDate) -> String {
 }
 
 fn schema() -> Value {
+    let variants: Vec<Value> = Variant::ALL
+        .iter()
+        .map(|v| json!(v.name()))
+        .chain([Value::Null])
+        .collect();
     let nullable = |t: &str| json!({ "type": [t, "null"] });
     json!({
         "type": "object",
@@ -120,7 +125,7 @@ fn schema() -> Value {
                     }
                 }
             },
-            "variant": { "type": ["string", "null"], "enum": ["heat", "hairline", "report", null] },
+            "variant": { "type": ["string", "null"], "enum": variants },
             "theme": { "type": ["string", "null"], "enum": ["dark", "light", null] },
             "title": { "type": "string" }
         }
@@ -128,13 +133,14 @@ fn schema() -> Value {
 }
 
 fn system_prompt(today: NaiveDate) -> String {
+    let variants = Variant::ALL.map(Variant::name).join(", ");
     format!(
         "You turn a sentence about crypto token prices into a chart request. Today is {today} (UTC). \
          tokens: 1 to 3 names, tickers or Solana mint addresses exactly as the user wrote them, never invent addresses. \
          from/to: ISO 8601 UTC; null from means the last 3 months, null to means now. \
          anchor: only when the user says they called or published at a moment (kind called or published), else null. \
          annotations: events the user asks to mark, with a short label of at most 12 characters. \
-         variant: heat, hairline or report only if the user names a style, else null. \
+         variant: one of {variants}, only if the user names a style, else null. \
          theme: dark or light only if stated, else null. title: a short chart title."
     )
 }
@@ -204,6 +210,18 @@ mod tests {
 
     fn now() -> DateTime<Utc> {
         "2026-12-04T10:00:00Z".parse().expect("now")
+    }
+
+    #[test]
+    fn schema_and_prompt_list_every_variant() {
+        let schema = schema();
+        let allowed = schema["properties"]["variant"]["enum"].as_array().expect("enum");
+        assert_eq!(allowed.len(), Variant::ALL.len() + 1, "all variants plus null");
+        assert!(allowed.contains(&json!("bubble")) && allowed.contains(&Value::Null));
+        let prompt = system_prompt("2026-12-07".parse().expect("date"));
+        assert!(prompt.contains("heat, hairline, report, paper") && prompt.contains("block, split"));
+        let s: LlmSpec = serde_json::from_str(r#"{"tokens":["BONK"],"variant":"split"}"#).expect("spec");
+        assert_eq!(s.variant, Some(Variant::Split));
     }
 
     #[test]
