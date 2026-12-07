@@ -137,7 +137,7 @@ async fn chat(Json(body): Json<Value>) -> Result<Json<Value>, StatusCode> {
     let content = json!({
         "tokens": ["bonk"], "from": "2026-09-03", "to": null,
         "anchor": {"at": "2026-10-03T15:00:00Z", "kind": "called"},
-        "annotations": [{"at": "2026-10-25T16:00:00Z", "label": "Coinbase listing", "short": "Coinbase"}],
+        "annotations": [{"at": "2026-10-25T16:00:00Z", "label": "Mainnet launch", "short": "Mainnet"}],
         "variant": null, "theme": "light", "title": "Bonk since the call"
     });
     Ok(Json(

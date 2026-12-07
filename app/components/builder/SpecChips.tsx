@@ -2,12 +2,13 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { Activity, Calendar, Check, FileBarChart, Flame, MapPin, MessageSquare, Plus, Wallet, X } from 'lucide-react';
-import type { AnchorKind, ChartSpec, SeriesSpec, TokenResult, Variant } from '@plotline/types';
+import type { AnchorKind, ChartSpec, LineStyle, SeriesSpec, SeriesTheme, TokenResult, Variant } from '@plotline/types';
 import { Button, Chip, TextField, TokenLogo } from '@/components/ui/core';
 import { AccentPicker, DateRangePicker, SegmentedControl, type RangePreset } from '@/components/ui/forms';
 import { LineChart, type MiniSeries } from '@/components/ui/LineChart';
 import { Popover, TokenSearch, useDismiss, type TokenOption } from '@/components/ui/overlays';
 import { fmtDay } from '@/lib/charts/model';
+import { resolveSeriesStyles } from '@/lib/charts/plotline';
 import { ApiFailure, isAbort, searchTokens } from '@/lib/client-api';
 import {
     BASE58, MAX_ANNOTATIONS, MAX_SERIES, MAX_TEXT, daysAgo, fitRange, midpoint, rangeLabel, sameSeries, describeToken, seriesFrom, seriesKey, without,
@@ -90,12 +91,16 @@ export default function SpecChips({ spec, edit, open, setOpen, miniSeries, maxNo
     const ref = useDismiss<HTMLDivElement>(open !== null, () => setOpen(null));
     const toggle = (k: Exclude<OpenKey, null>) => setOpen(open === k ? null : k);
     const pop = (k: OpenKey, node: ReactNode, align: 'left' | 'right' = 'left') => open === k && (
-        <div style={{ position: 'absolute', top: 40, [align]: 0, zIndex: 20 }}>{node}</div>
+        <div style={{ position: 'absolute', bottom: 40, [align]: 0, zIndex: 20 }}>{node}</div>
     );
     const wrap = (chip: ReactNode, k: OpenKey, node: ReactNode, align?: 'left' | 'right') => <div key={k} style={{ position: 'relative' }}>{chip}{pop(k, node, align)}</div>;
 
     const setSeries = (series: SeriesSpec[]) => edit(s => {
-        const next = { ...s, series };
+        const next: ChartSpec = {
+            ...s,
+            series,
+            theme: s.theme.series ? { ...s.theme, series: s.theme.series.slice(0, series.length) } : s.theme,
+        };
         // The wallet overlay needs its token among the onchain series
         return s.wallet && !series.some(x => x.kind === 'onchain' && x.address === s.wallet?.token) ? without(next, 'wallet') : next;
     });
@@ -115,6 +120,19 @@ export default function SpecChips({ spec, edit, open, setOpen, miniSeries, maxNo
     })();
     const v = VARIANTS.find(x => x.id === spec.variant) ?? VARIANTS[0];
     const dark = spec.theme.mode === 'dark';
+    const styles = resolveSeriesStyles(spec.theme, spec.series.length);
+    const editSeriesTheme = (i: number, patch: Partial<SeriesTheme>) => edit(s => {
+        const nextSeries = Array.from({ length: s.series.length }, (_, j) => ({ ...(s.theme.series?.[j] ?? {}) }));
+        nextSeries[i] = { ...nextSeries[i], ...patch };
+        return {
+            ...s,
+            theme: {
+                ...s.theme,
+                accent: i === 0 && patch.color ? patch.color : s.theme.accent,
+                series: nextSeries,
+            },
+        };
+    });
     const anchor = spec.anchor;
     const anchorWord = (k: AnchorKind) => (k === 'called' ? 'Shared' : 'Published');
     const patchNote = (i: number, p: Partial<ChartSpec['annotations'][number]>) => edit(s => ({ ...s, annotations: s.annotations.map((a, j) => (j === i ? { ...a, ...p } : a)) }));
@@ -183,7 +201,7 @@ export default function SpecChips({ spec, edit, open, setOpen, miniSeries, maxNo
                     {spec.annotations.map((a, i) => (
                         <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 16, background: 'var(--surface-2)' }}>
                             <div style={{ display: 'flex', gap: 6 }}>
-                                <TextField size="sm" autoFocus={!a.label} aria-label="Annotation label" placeholder="Label, e.g. Coinbase listing" maxLength={MAX_TEXT} value={a.label} onChange={e => patchNote(i, { label: e.target.value })} style={{ flex: 1 }} />
+                                <TextField size="sm" autoFocus={!a.label} aria-label="Annotation label" placeholder="Add a note" maxLength={MAX_TEXT} value={a.label} onChange={e => patchNote(i, { label: e.target.value })} style={{ flex: 1 }} />
                                 <Button variant="ghost" size="sm" iconOnly icon={X} aria-label="Remove annotation" onClick={() => edit(s => ({ ...s, annotations: s.annotations.filter((_, j) => j !== i) }))} />
                             </div>
                             <TextField size="sm" mono type="datetime-local" aria-label="Annotation time (UTC)" value={a.at.slice(0, 16)} onChange={e => e.target.value && patchNote(i, { at: `${e.target.value}:00Z` })} />
@@ -195,11 +213,34 @@ export default function SpecChips({ spec, edit, open, setOpen, miniSeries, maxNo
 
             {wrap(<Chip icon={Wallet} label={spec.wallet ? short(spec.wallet.address) : '+'} active={!!spec.wallet || open === 'wallet'} onClick={() => toggle('wallet')} onRemove={spec.wallet ? () => edit(s => without(s, 'wallet')) : undefined} />, 'wallet', <WalletMenu spec={spec} edit={edit} />, 'right')}
 
-            {wrap(<Chip dot={spec.theme.accent} label={dark ? 'Dark' : 'Light'} caret active={open === 'theme'} onClick={() => toggle('theme')} />, 'theme', (
-                <Popover width={300} title="Theme" onClose={() => setOpen(null)} padding={16}>
+            {wrap(<Chip dot={styles[0]?.color ?? spec.theme.accent} label={dark ? 'Dark' : 'Light'} caret active={open === 'theme'} onClick={() => toggle('theme')} />, 'theme', (
+                <Popover width={320} title="Theme" onClose={() => setOpen(null)} padding={16}>
                     <SegmentedControl fullWidth value={spec.theme.mode} options={[{ value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }]} onChange={mode => edit(s => ({ ...s, theme: { ...s.theme, mode } }))} />
-                    <AccentPicker value={spec.theme.accent} onChange={accent => edit(s => ({ ...s, theme: { ...s.theme, accent } }))} />
-                    <span style={{ font: '400 12px/16px var(--font-sans)', color: 'var(--text-tertiary)' }}>The accent colours the shared image card.</span>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxHeight: 'min(480px, 65vh)', overflowY: 'auto', paddingRight: 2 }}>
+                        {spec.series.map((s, i) => {
+                            const st = styles[i];
+                            return (
+                                <div key={seriesKey(s)} style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: i ? 10 : 2, borderTop: i ? '1px solid var(--border-hairline)' : undefined }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, font: '500 13px/18px var(--font-sans)' }}>
+                                            <svg width="20" height="8" aria-hidden><line x1="1" x2="19" y1="4" y2="4" stroke={st.color} strokeWidth="2.5" strokeLinecap="round" strokeDasharray={st.line === 'dotted' ? '1.5 5' : undefined} /></svg>
+                                            {s.label}
+                                        </span>
+                                        <div role="radiogroup" aria-label={`${s.label} line style`} className="ui-seg" style={{ padding: 2 }}>
+                                            {(['solid', 'dotted'] as LineStyle[]).map(line => (
+                                                <button key={line} type="button" role="radio" aria-checked={st.line === line} onClick={() => editSeriesTheme(i, { line })}
+                                                    style={{ height: 24, padding: '0 10px', fontSize: 12, lineHeight: '16px' }}>
+                                                    {line === 'solid' ? 'Solid' : 'Dotted'}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <AccentPicker compact value={st.color} onChange={color => editSeriesTheme(i, { color })} />
+                                </div>
+                            );
+                        })}
+                    </div>
+                    <span style={{ font: '400 12px/16px var(--font-sans)', color: 'var(--text-tertiary)' }}>Colours and line styles apply to the shared card too.</span>
                 </Popover>
             ), 'right')}
         </div>

@@ -56,9 +56,20 @@ pub fn validate(spec: &ChartSpec, now: DateTime<Utc>) -> Result<(), AppError> {
         return invalid("a chart takes at most 20 annotations");
     }
     // The accent ends up in rendered SVG, so only a plain hex colour is allowed.
-    let accent = spec.theme.accent.strip_prefix('#').unwrap_or_default();
-    if accent.len() != 6 || !accent.bytes().all(|b| b.is_ascii_hexdigit()) {
+    let valid_hex = |c: &str| {
+        let hex = c.strip_prefix('#').unwrap_or_default();
+        hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+    };
+    if !valid_hex(&spec.theme.accent) {
         return invalid("theme.accent must look like #4ADE80");
+    }
+    if let Some(series) = &spec.theme.series {
+        if series.len() > MAX_SERIES {
+            return invalid("theme.series supports at most 3 entries");
+        }
+        if series.iter().filter_map(|s| s.color.as_deref()).any(|c| !valid_hex(c)) {
+            return invalid("theme.series color must look like #758BFD");
+        }
     }
     if let Some(w) = &spec.wallet {
         let traded = spec

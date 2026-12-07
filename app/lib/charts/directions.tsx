@@ -53,7 +53,18 @@ const smoothD = (pts: number[][]) => {
 // ---------- scene: drawing kit + the overlays every style shares ----------
 function scene(spec: ChartSpec, data: ChartData, size: Size) {
     const m = buildModel(spec, data), dark = spec.theme.mode === 'dark', th = paletteOf(dark);
-    const A = accOf(spec.theme.accent, th.bg, dark), cols = seriesColors(th, A.line);
+    const A = accOf(spec.theme.series?.[0]?.color ?? spec.theme.accent, th.bg, dark);
+    const baseCols = seriesColors(th, A.line);
+    const cols = baseCols.map((c, i) => {
+        const custom = spec.theme.series?.[i]?.color;
+        return custom ? accOf(custom, th.bg, dark).line : c;
+    });
+    const dashFor = (i: number, k: number) => {
+        const line = spec.theme.series?.[i]?.line;
+        if (line === 'solid') return undefined;
+        if (line === 'dotted') return `${1.5 * k} ${5 * k}`;
+        return i ? `${3 * k} ${3.5 * k}` : undefined;
+    };
     const { W, H, k, card } = size, uid = size.id ?? 'c';
     const fonts = size.static
         ? { sans: "'Geist', sans-serif", mono: "'Geist Mono', monospace" }
@@ -149,7 +160,7 @@ function scene(spec: ChartSpec, data: ChartData, size: Size) {
     const compare = (g: Geo, perPx: number, smooth: boolean) => {
         for (let i = m.lines.length - 1; i >= 1; i--) {
             const p = pts(g, i, maxPts(g, perPx));
-            add('path', { d: smooth ? smoothD(p) : poly(p), fill: 'none', stroke: cols[i], strokeWidth: 1.75 * k, strokeDasharray: `${3 * k} ${3.5 * k}`, strokeLinecap: 'round', strokeLinejoin: 'round' });
+            add('path', { d: smooth ? smoothD(p) : poly(p), fill: 'none', stroke: cols[i], strokeWidth: 1.75 * k, strokeDasharray: dashFor(i, k), strokeLinecap: 'round', strokeLinejoin: 'round' });
         }
     };
 
@@ -246,7 +257,7 @@ function scene(spec: ChartSpec, data: ChartData, size: Size) {
         });
     };
 
-    return { m, th, A, cols, W, H, k, card, uid, add, T, rich, big, bigW, word, frame, foot, svg, geo, pts, maxPts, yAxis, xAxis, compare, anchorLine, anchorTag, trades, pills, tooltip, lastPrice, sinceStat, sinceLabel, pctColor, subtitle };
+    return { m, th, A, cols, dashFor, W, H, k, card, uid, add, T, rich, big, bigW, word, frame, foot, svg, geo, pts, maxPts, yAxis, xAxis, compare, anchorLine, anchorTag, trades, pills, tooltip, lastPrice, sinceStat, sinceLabel, pctColor, subtitle };
 }
 type Scene = ReturnType<typeof scene>;
 
@@ -293,7 +304,7 @@ export const hairline: Direction = (spec, data, size, hover) => {
     add('path', { d: main.map(p => `M${f1(p[0])},${f1(p[1] + 1.5 * k)}V${g.y1}`).join(''), stroke: `url(#${gid})`, strokeWidth: 0.9 * k, fill: 'none' });
     S.anchorLine(g);
     S.compare(g, 1 / (4 * k), true);
-    add('path', { d: smoothD(main), fill: 'none', stroke: A.line, strokeWidth: 1.75 * k, strokeLinejoin: 'round' });
+    add('path', { d: smoothD(main), fill: 'none', stroke: A.line, strokeWidth: 1.75 * k, strokeDasharray: S.dashFor(0, k), strokeLinecap: 'round', strokeLinejoin: 'round' });
     S.anchorTag(g);
     S.trades(g);
     S.pills(g, g.y0 - 13 * k, false);
@@ -340,7 +351,7 @@ export const heat: Direction = (spec, data, size, hover) => {
     add('path', { d: `${d}L${f1(main[main.length - 1][0])},${f1(thr)}L${f1(main[0][0])},${f1(thr)}Z`, fill: `url(#${ag})` });
     S.anchorLine(g, true);
     S.compare(g, 1, false);
-    add('path', { d, fill: 'none', stroke: `url(#${sg})`, strokeWidth: 2 * k, strokeLinejoin: 'round', strokeLinecap: 'round' });
+    add('path', { d, fill: 'none', stroke: `url(#${sg})`, strokeWidth: 2 * k, strokeDasharray: S.dashFor(0, k), strokeLinejoin: 'round', strokeLinecap: 'round' });
     S.anchorTag(g, true);
     S.trades(g);
     S.pills(g, lane, true);
@@ -382,7 +393,7 @@ export const report: Direction = (spec, data, size, hover) => {
     add('rect', { x: g.x0, y: minY, width: g.x1 - g.x0, height: g.y1 - minY - 0.5, fill: `url(#${fg})` });
     S.anchorLine(g);
     S.compare(g, 1 / (4 * k), true);
-    add('path', { d, fill: 'none', stroke: `url(#${gid})`, strokeWidth: 3 * k, strokeLinecap: 'round', strokeLinejoin: 'round' });
+    add('path', { d, fill: 'none', stroke: `url(#${gid})`, strokeWidth: 3 * k, strokeDasharray: S.dashFor(0, k), strokeLinecap: 'round', strokeLinejoin: 'round' });
     S.anchorTag(g);
     S.trades(g);
 

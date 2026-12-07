@@ -1,7 +1,7 @@
 'use client';
 // The "Plotline" chart style (Claude Design: PlotlineChart.dc.html), drawn from real (spec, data).
 import { ChartSpline, Download, MapPin, MousePointerClick, Sparkles, TrendingDown, TrendingUp, Wallet } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ChartData, ChartSpec } from '@plotline/types';
 import { buildModel, fmtDay, fmtPct, fmtSignedUsd, partsText } from '@/lib/charts/model';
 import { geometry, hoverAt, overlays, pctOf, rangeFrom, timeAt, tooltipPos, visibleRanges, walletLine, windowLines } from '@/lib/charts/plotline';
@@ -44,6 +44,7 @@ export default function PlotlineChart({
     showReadouts = true, showFooter = true, transparent = false, borderless = false,
 }: PlotlineChartProps) {
     const plotRef = useRef<HTMLDivElement>(null);
+    const uid = useId().replace(/:/g, '');
     const [size, setSize] = useState({ w: 800, h: plotHeight });
     useEffect(() => {
         const el = plotRef.current;
@@ -63,20 +64,26 @@ export default function PlotlineChart({
     const active = ranges.includes(range) ? range : 'ALL';
     const from = rangeFrom(m, active), to = m.t1;
     const lines = useMemo(() => windowLines(m, from), [m, from]);
+    const [focus, setFocus] = useState(0);
+    const activeIdx = focus < lines.length ? focus : 0;
+    const activeLine = lines[activeIdx] ?? lines[0];
+    const drawOrder = useMemo(() => [...lines.keys()].filter(i => i !== activeIdx).reverse().concat(activeIdx), [lines, activeIdx]);
     const g = useMemo(() => {
         const avg = m.wallet?.avgBuy;
-        return geometry(lines, from, to, W, H, avg ? [pctOf(lines[walletLine(m)], avg)] : []);
-    }, [m, lines, from, to, W, H]);
+        return geometry(lines, from, to, W, H, avg ? [pctOf(lines[walletLine(m)], avg)] : [], activeIdx);
+    }, [m, lines, from, to, W, H, activeIdx]);
     const o = useMemo(() => overlays(m, lines, g), [m, lines, g]);
 
     // The pointer wins over the static `hoverT`; leaving the plot falls back to it
     const [px, setPx] = useState<number | null>(null);
     const hoverTime = px !== null ? timeAt(g, from, to, px) : hoverT !== undefined ? Math.min(Math.max(hoverT, from), to) : null;
-    const h = hoverTime !== null ? hoverAt(lines, g, hoverTime) : null;
+    const h = hoverTime !== null ? hoverAt(lines, g, hoverTime, activeIdx) : null;
     const tip = h && tooltipPos(h.hx, W, h.hy1, H);
     const wallet = spec.wallet && m.wallet ? { ...m.wallet, address: spec.wallet.address } : undefined;
-    const dashes = [undefined, '4 3', '1 3'];
+    const dashOf = (line: 'solid' | 'dotted') => (line === 'dotted' ? '1.5 5' : undefined);
+    const variant = spec.variant ?? 'heat';
     const subtitle = subtitleProp ?? (spec.range.to ? `${fmtDay(from)} – ${fmtDay(to)}` : `since ${fmtDay(from)}`);
+    const peakFlip = g.peak.x - g.l < 72;
 
     return (
         <div className={`pl pl-card${transparent ? ' pl-card--clear' : ''}${borderless ? ' pl-card--borderless' : ''}${fill ? ' pl-card--fill' : ''}`} data-theme={spec.theme.mode}>
@@ -99,17 +106,27 @@ export default function PlotlineChart({
             </div>
 
             {showReadouts && <div className={`pl-readouts${animateIn ? ' pl-settle' : ''}`}>
-                {lines.map(l => (
-                    <div key={l.label} className="pl-readout">
-                        <span className="pl-sym"><span className="pl-dot" style={{ background: l.color }} />{l.label}</span>
-                        <span style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
-                            <span className="pl-price">
-                                <span className="pl-price-dim">{l.price.muted}</span>{l.price.strong}<span className="pl-price-dim">{l.price.tail}</span>
+                {lines.map((l, i) => {
+                    const body = (
+                        <>
+                            <span className="pl-sym"><span className="pl-dot" style={{ background: l.color }} />{l.label}</span>
+                            <span style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
+                                <span className="pl-price">
+                                    <span className="pl-price-dim">{l.price.muted}</span>{l.price.strong}<span className="pl-price-dim">{l.price.tail}</span>
+                                </span>
+                                <span className="pl-change" style={{ color: l.change >= 0 ? 'var(--positive)' : 'var(--negative)' }}>{fmtPct(l.change)}</span>
                             </span>
-                            <span className="pl-change" style={{ color: l.change >= 0 ? 'var(--positive)' : 'var(--negative)' }}>{fmtPct(l.change)}</span>
-                        </span>
-                    </div>
-                ))}
+                        </>
+                    );
+                    return lines.length > 1 ? (
+                        <button key={l.label} type="button" className="pl-readout pl-readout-btn" aria-pressed={i === activeIdx}
+                            data-dim={i !== activeIdx || undefined} onClick={() => setFocus(i)}>
+                            {body}
+                        </button>
+                    ) : (
+                        <div key={l.label} className="pl-readout">{body}</div>
+                    );
+                })}
                 {wallet && (
                     <span className="pl-wallet">
                         <Wallet size={14} />
@@ -125,24 +142,65 @@ export default function PlotlineChart({
                 onPointerMove={e => setPx(e.clientX - e.currentTarget.getBoundingClientRect().left)} onPointerLeave={() => setPx(null)}
                 onClick={onPlotClick ? () => hoverTime !== null && onPlotClick(hoverTime) : undefined}>
                 <svg width={W} height={H} aria-hidden>
+                    <defs>
+                        <linearGradient id={`${uid}-area`} gradientUnits="userSpaceOnUse" x1={0} y1={g.top} x2={0} y2={g.bottom}>
+                            <stop offset="0" stopColor={activeLine.color} stopOpacity={variant === 'report' ? 0.16 : 0.26} />
+                            <stop offset="1" stopColor={activeLine.color} stopOpacity={variant === 'report' ? 0 : 0.02} />
+                        </linearGradient>
+                        <linearGradient id={`${uid}-stem`} gradientUnits="userSpaceOnUse" x1={0} y1={g.top} x2={0} y2={g.bottom}>
+                            <stop offset="0" stopColor={activeLine.color} stopOpacity={0.5} />
+                            <stop offset="1" stopColor={activeLine.color} stopOpacity={0.04} />
+                        </linearGradient>
+                    </defs>
+                    {variant === 'report' && (
+                        <>
+                            <line x1={g.l} x2={g.r} y1={g.top} y2={g.top} stroke="var(--border-hairline)" />
+                            <line x1={g.l} x2={g.r} y1={g.bottom} y2={g.bottom} stroke="var(--border-hairline)" />
+                            {g.xTicks.map(k => <line key={`xg-${k.left}`} x1={k.left} x2={k.left} y1={g.top} y2={g.bottom} stroke="var(--border-hairline)" strokeDasharray="3 3" />)}
+                        </>
+                    )}
+                    {variant !== 'hairline' && g.yTicks.map(k => (
+                        <line key={`yg-${k.label}`} x1={g.l} x2={g.r} y1={k.top} y2={k.top} stroke="var(--border-hairline)" strokeDasharray="2 4" />
+                    ))}
                     <line x1={g.l} x2={g.r} y1={g.zeroY} y2={g.zeroY} stroke="var(--text-tertiary)" strokeOpacity={0.35} strokeDasharray="2 4" />
                     <g className={animateIn ? 'pl-in-2' : undefined}>
-                        {g.stems.map(s => <line key={s.t} x1={s.x} x2={s.x} y1={s.y} y2={g.bottom} stroke={lines[0].color} strokeOpacity={h ? (s.t >= h.t ? 0.38 : 0.16) : 0.3} />)}
+                        {variant === 'hairline'
+                            ? g.stems.map(s => (
+                                <line key={s.t} x1={s.x} x2={s.x} y1={s.y} y2={g.bottom}
+                                    stroke={h ? activeLine.color : `url(#${uid}-stem)`}
+                                    strokeOpacity={h ? (s.t >= h.t ? 0.38 : 0.14) : 1} />
+                            ))
+                            : <path d={g.areaPath} fill={`url(#${uid}-area)`} />}
                     </g>
                     <g className={animateIn ? 'pl-in-3' : undefined}>
                         {o.anchor && <line x1={o.anchor.x} x2={o.anchor.x} y1={g.top} y2={g.bottom} stroke="#FF8600" strokeWidth={1.5} strokeDasharray="4 4" />}
                         {o.events.map(e => <line key={e.x} x1={e.x} x2={e.x} y1={28} y2={e.y} stroke="var(--text-tertiary)" strokeOpacity={0.6} strokeDasharray="1 3" />)}
                         {o.avg && <line x1={g.l} x2={g.r} y1={o.avg.y} y2={o.avg.y} stroke="var(--positive)" strokeOpacity={0.8} strokeDasharray="6 4" />}
                     </g>
-                    {/* drawn back to front so series 1 sits on top */}
-                    {[...lines.keys()].reverse().map(i => (
-                        <path key={lines[i].label} d={g.paths[i]} fill="none" stroke={lines[i].color} strokeWidth={i ? 1.5 : 2}
-                            strokeDasharray={animateIn && !i ? undefined : dashes[i]} strokeLinejoin="round" strokeLinecap="round"
-                            pathLength={animateIn && !i ? 1 : undefined} className={animateIn ? (i ? 'pl-in-1' : 'pl-draw') : undefined} />
-                    ))}
-                    {h && <line x1={h.hx} x2={h.hx} y1={g.top} y2={g.bottom} stroke={lines[0].color} strokeWidth={1.5} />}
-                    {h && h.hy2 !== undefined && <circle cx={h.hx} cy={h.hy2} r={3.5} fill={lines[1].color} />}
-                    {h && <circle cx={h.hx} cy={h.hy1} r={5.5} fill="var(--bg-canvas)" stroke={lines[0].color} strokeWidth={2} />}
+                    {/* drawn back to front so the focused series sits on top */}
+                    {drawOrder.map(i => {
+                        const isMain = i === activeIdx;
+                        return (
+                            <path key={lines[i].label} d={g.paths[i]} fill="none" stroke={lines[i].color}
+                                strokeWidth={isMain ? (variant === 'report' ? 2.75 : variant === 'heat' ? 2.25 : 1.75) : 1.5}
+                                strokeOpacity={isMain ? 1 : 0.62}
+                                strokeDasharray={animateIn && !i ? undefined : dashOf(lines[i].line)} strokeLinejoin="round" strokeLinecap="round"
+                                pathLength={animateIn && !i ? 1 : undefined} className={animateIn ? (i ? 'pl-in-1' : 'pl-draw') : undefined} />
+                        );
+                    })}
+                    {variant === 'report' && (
+                        <g className={animateIn ? 'pl-in-3' : undefined}>
+                            <circle cx={g.peak.x} cy={g.peak.y} r={4} fill={activeLine.color} stroke="var(--bg-canvas)" strokeWidth={1.5} />
+                            <text x={peakFlip ? g.peak.x + 8 : g.peak.x - 8} y={Math.max(g.top + 10, g.peak.y - 10)}
+                                textAnchor={peakFlip ? 'start' : 'end'} fill={activeLine.color}
+                                style={{ font: '500 11px/14px var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>
+                                {lines.length > 1 ? g.peak.pctLabel : g.peak.rawPrice}
+                            </text>
+                        </g>
+                    )}
+                    {h && <line x1={h.hx} x2={h.hx} y1={g.top} y2={g.bottom} stroke={activeLine.color} strokeWidth={1.5} />}
+                    {h && h.ys.filter(pt => !pt.focus).map((pt, j) => <circle key={j} cx={h.hx} cy={pt.y} r={3.5} fill={pt.color} opacity={0.75} />)}
+                    {h && <circle cx={h.hx} cy={h.hy1} r={5.5} fill="var(--bg-canvas)" stroke={activeLine.color} strokeWidth={2} />}
                     {o.trades.map(t => <path key={t.d} className={animateIn ? 'pl-in-3' : undefined} d={t.d} fill={t.kind === 'buy' ? 'var(--positive)' : 'var(--negative)'} stroke="var(--bg-canvas)" strokeWidth={1.5} strokeLinejoin="round" />)}
                 </svg>
                 {g.yTicks.map(k => <span key={k.label} className="pl-tick" style={{ left: 0, top: k.top, transform: 'translateY(-50%)' }}>{k.label}</span>)}
@@ -185,7 +243,7 @@ export default function PlotlineChart({
 
             {showFooter && <div className="pl-footer">
                 <span className="pl-credit">Data by CoinGecko</span>
-                {wordmark && <a className="pl-mark" href="/" target="_top"><ChartSpline size={15} color="#758BFD" />plotline</a>}
+                {wordmark && <a className="pl-mark" href="/" target="_top"><ChartSpline size={15} color={activeLine.color} />plotline</a>}
             </div>}
         </div>
     );

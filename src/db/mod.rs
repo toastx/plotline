@@ -163,8 +163,8 @@ pub async fn list_charts(
     limit: u32,
 ) -> Result<ChartListResponse, AppError> {
     let (at, id) = cursor.map(parse_cursor).transpose()?.unzip();
-    let rows = sqlx::query_as::<_, (String, Option<String>, Option<String>, DateTime<Utc>)>(
-        "select id, spec->>'title', spec->>'variant', created_at from charts \
+    let rows = sqlx::query_as::<_, (String, Option<String>, Option<String>, Option<f64>, Option<String>, DateTime<Utc>)>(
+        "select id, spec->>'title', spec->>'variant', anchor_price::float8, spec->'anchor'->>'at', created_at from charts \
          where owner = $1::uuid and ($2::timestamptz is null or (created_at, id) < ($2, $3)) \
          order by created_at desc, id desc limit $4",
     )
@@ -178,7 +178,7 @@ pub async fn list_charts(
     let charts: Vec<ChartListItem> = rows
         .into_iter()
         .take(limit as usize)
-        .map(|(id, title, variant, created_at)| ChartListItem {
+        .map(|(id, title, variant, anchor_price, anchor_at, created_at)| ChartListItem {
             id,
             title: title.unwrap_or_default(),
             variant: match variant.as_deref() {
@@ -186,6 +186,8 @@ pub async fn list_charts(
                 Some("report") => Variant::Report,
                 _ => Variant::Heat,
             },
+            anchor_price,
+            anchor_at: anchor_at.and_then(|s| s.parse::<DateTime<Utc>>().ok()),
             created_at,
         })
         .collect();

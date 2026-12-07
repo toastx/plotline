@@ -3,7 +3,8 @@ import path from 'node:path';
 import type { ReactElement, ReactNode } from 'react';
 import { Resvg } from '@resvg/resvg-js';
 import type { ChartData, ChartSpec } from '@plotline/types';
-import { CARD, DIRECTIONS, EMBED, ICON, type Size } from '@/lib/charts/directions';
+import { CARD, EMBED, ICON, type Size } from '@/lib/charts/directions';
+import { renderPlotlineSvg } from '@/lib/charts/plotline-svg';
 
 export const SIZES: Record<string, Size> = { card: CARD, icon: ICON, embed: EMBED };
 
@@ -26,7 +27,7 @@ function toXml(n: ReactNode): string {
 }
 
 export function renderSvg(spec: ChartSpec, data: ChartData, size: Size): string {
-    return toXml(DIRECTIONS[spec.variant](spec, data, { ...size, static: true }).svg());
+    return toXml(renderPlotlineSvg(spec, data, { ...size, static: true }));
 }
 
 export function renderPng(svg: string): Uint8Array {

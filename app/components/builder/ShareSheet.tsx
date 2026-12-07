@@ -3,14 +3,14 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Code, FileText, Image as ImageIcon, Link as LinkIcon, Lock, MapPin, Send, X } from 'lucide-react';
 import type { CreateChartResponse } from '@plotline/types';
-import { Badge, Button } from '@/components/ui/core';
+import { Button } from '@/components/ui/core';
 import { Toggle } from '@/components/ui/forms';
 import { ShareRow } from '@/components/ui/share';
 import { Toast } from '@/components/ui/overlays';
 import { XLogo } from '@/components/ui/icons';
 import { fmtDay, fmtPrice } from '@/lib/charts/model';
 
-export type Shared = CreateChartResponse & { title: string; remembered: boolean };
+export type Shared = CreateChartResponse & { title: string; remembered: boolean; at?: number };
 
 const scrim = { position: 'fixed', inset: 0, zIndex: 40, background: 'var(--overlay-scrim)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 } as const;
 const sheet = { width: 520, maxWidth: '100%', maxHeight: '100%', overflow: 'auto', boxSizing: 'border-box', background: 'var(--surface-3)', color: 'var(--text-primary)', borderRadius: 'var(--radius-lg)', padding: 24, display: 'flex', flexDirection: 'column', gap: 16, animation: 'pl-enter var(--dur-enter) var(--ease-enter)' } as const;
@@ -54,7 +54,7 @@ export default function ShareSheet({ shared, price, busy, error, signedIn, onCre
         try { await navigator.clipboard.writeText(text); } catch { return; }
         say(key, msg);
     };
-    const now = at ?? Date.now() / 1000;
+    const now = shared?.at ?? at ?? Date.now() / 1000;
 
     if (!shared) {
         return (
@@ -74,11 +74,11 @@ export default function ShareSheet({ shared, price, busy, error, signedIn, onCre
                         <Toggle checked={remember} onChange={setRemember} label="Remember today's price" />
                     </div>
                     {remember && (
-                        <div style={{ display: 'inline-flex', alignSelf: 'flex-start', alignItems: 'center', gap: 10, padding: '10px 16px', borderRadius: 16, background: 'var(--accent-highlight)', color: 'var(--on-accent-highlight)' }}>
-                            <MapPin size={20} />
-                            <span style={{ display: 'flex', flexDirection: 'column' }}>
-                                <span style={{ font: '400 20px/26px var(--font-sans)', letterSpacing: -0.3 }}>Shared at {fmtPrice(price)}</span>
-                                <span className="ui-mono">{fmtDay(now)}, locked on server</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-secondary)', font: '400 14px/20px var(--font-sans)' }}>
+                            <MapPin size={15} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
+                            <span>
+                                Shared at <strong style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{fmtPrice(price)}</strong>
+                                <span className="ui-mono" style={{ color: 'var(--text-tertiary)' }}> · {fmtDay(now)} · locked on server</span>
                             </span>
                         </div>
                     )}
@@ -98,19 +98,14 @@ export default function ShareSheet({ shared, price, busy, error, signedIn, onCre
             <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: 1 }}>
                     {shared.remembered && shared.anchor_price !== null ? (
-                        <>
-                            <div style={{ display: 'inline-flex', alignSelf: 'flex-start', alignItems: 'center', gap: 10, padding: '10px 16px', borderRadius: 16, background: 'var(--accent-highlight)', color: 'var(--on-accent-highlight)' }}>
-                                <MapPin size={20} />
-                                <span style={{ display: 'flex', flexDirection: 'column' }}>
-                                    <span style={{ font: '400 22px/28px var(--font-sans)', letterSpacing: -0.3 }}>Shared at {fmtPrice(shared.anchor_price)}</span>
-                                    <span className="ui-mono">{title} · {fmtDay(now)}</span>
-                                </span>
-                            </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                <Badge tone="neutral" icon={Lock}>Locked on server</Badge>
-                                <span style={{ font: '400 14px/20px var(--font-sans)', color: 'var(--text-secondary)' }}>No edits, no take-backs.</span>
-                            </div>
-                        </>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <span style={{ font: '400 26px/34px var(--font-sans)', letterSpacing: -0.4 }}>
+                                Shared at {fmtPrice(shared.anchor_price)}
+                            </span>
+                            <span className="ui-mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--text-tertiary)', flexWrap: 'wrap' }}>
+                                <MapPin size={13} />{title} · {fmtDay(now)} · <Lock size={12} />Locked on server
+                            </span>
+                        </div>
                     ) : (
                         <div style={{ display: 'flex', flexDirection: 'column' }}>
                             <span style={{ font: '400 28px/36px var(--font-sans)', letterSpacing: -0.4 }}>Your chart is live.</span>
