@@ -3,7 +3,12 @@
 /**
  * Visual style only; every variant supports every feature.
  */
-export type Variant = "heat" | "hairline" | "report" | "paper" | "candle" | "hatch" | "margin" | "lime" | "cobalt" | "yellow" | "mint" | "bubble" | "strip" | "rule" | "block" | "split";
+export type Variant = "heat" | "hairline" | "report";
+
+/**
+ * Plot proportions; cosmetic only.
+ */
+export type Aspect = "16:9" | "4:3" | "1:1";
 
 /**
  * One plotted series, tagged by `kind`.
@@ -40,7 +45,11 @@ export type Theme = { mode: ThemeMode, accent: string, series?: Array<SeriesThem
 /**
  * Stored, immutable-per-id description of a chart (what the LLM produces).
  */
-export type ChartSpec = { v: number, variant: Variant, title: string, series: Array<SeriesSpec>, range: Range, anchor?: AnchorSpec, annotations: Array<Annotation>, wallet?: WalletSpec, theme: Theme, prompt?: string, };
+export type ChartSpec = { v: number, variant: Variant, title: string, series: Array<SeriesSpec>, range: Range, anchor?: AnchorSpec, annotations: Array<Annotation>, wallet?: WalletSpec, theme: Theme, prompt?: string, 
+/**
+ * Free side text shown next to the plot. User-set, never produced by the LLM.
+ */
+aside?: string, aspect: Aspect, };
 
 /**
  * Candle width picked from the range span (ARCHITECTURE §4.2).

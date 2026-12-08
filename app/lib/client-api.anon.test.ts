@@ -1,9 +1,10 @@
 // Signed-out behaviour of the browser API client (no dev override, no Supabase env). Run with `npm test`.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
+import type { ApiFailure } from './client-api.ts';
 
 process.env.NEXT_PUBLIC_API_URL = 'http://api.test';
-const { ApiFailure, createChart, previewChart, searchTokens } = await import('./client-api.ts');
+const { createChart, previewChart, searchTokens } = await import('./client-api.ts');
 
 test('signed out, preview and search send no Authorization header; chart creation asks for a session without calling the API', async () => {
     const seen: Array<Record<string, string>> = [];
@@ -13,7 +14,7 @@ test('signed out, preview and search send no Authorization header; chart creatio
         await previewChart({ prompt: 'x' });
         await searchTokens('bonk');
         assert.deepEqual(seen.map(h => 'Authorization' in h), [false, false]);
-        await assert.rejects(createChart({ spec: {} as never, call: true }), (e: InstanceType<typeof ApiFailure>) => e.status === 401 && e.code === 'unauthorized');
+        await assert.rejects(createChart({ spec: {} as never, call: true }), (e: ApiFailure) => e.status === 401 && e.code === 'unauthorized');
         assert.equal(seen.length, 2);
     } finally {
         globalThis.fetch = realFetch;

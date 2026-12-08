@@ -178,6 +178,8 @@ fn demo_wallet_spec() -> ChartSpec {
         }),
         theme: Theme::default(),
         prompt: None,
+        aside: None,
+        aspect: Default::default(),
     }
 }
 
@@ -215,6 +217,8 @@ fn demo_spec(now: DateTime<Utc>) -> ChartSpec {
         wallet: None,
         theme: Theme::default(),
         prompt: None,
+        aside: None,
+        aspect: Default::default(),
     }
 }
 

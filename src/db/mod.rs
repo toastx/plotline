@@ -226,7 +226,7 @@ mod tests {
     fn spec(title: &str) -> ChartSpec {
         ChartSpec {
             v: 1,
-            variant: Variant::Bubble,
+            variant: Variant::Report,
             title: title.into(),
             series: vec![SeriesSpec::Coin {
                 id: "bonk".into(),
@@ -241,6 +241,8 @@ mod tests {
             wallet: None,
             theme: Theme::default(),
             prompt: None,
+            aside: None,
+            aspect: Default::default(),
         }
     }
 
@@ -327,7 +329,7 @@ mod tests {
         let second = list_charts(&pool, u1, Some(&cursor), 2).await.expect("page 2");
         assert_eq!(second.charts.len(), 1);
         assert!(second.next_cursor.is_none());
-        assert_eq!(first.charts[0].variant, Variant::Bubble);
+        assert_eq!(first.charts[0].variant, Variant::Report);
         assert!(list_charts(&pool, u1, Some("junk"), 2).await.is_err());
 
         // llm_cache

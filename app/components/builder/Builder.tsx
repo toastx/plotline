@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Clock, Info, Share2 } from 'lucide-react';
 import type { ChartData, ChartSpec, PreviewResponse, SeriesSpec } from '@plotline/types';
-import ChartView from '@/components/charts/ChartView';
+import MultiLayerCanvas from '@/components/dashboard/MultiLayerCanvas';
 import SiteHeader from '@/components/site/SiteHeader';
 import { Button, Chip, TokenLogo } from '@/components/ui/core';
 import { PromptInput } from '@/components/ui/forms';
@@ -13,9 +13,11 @@ import { useAccount, useSignIn } from '@/lib/account';
 import { LOGIN_CONFIGURED } from '@/lib/auth';
 import { ApiFailure, createChart, isAbort, previewChart } from '@/lib/client-api';
 import { limitTokens, replaceName, tokensIn } from '@/lib/prompt-fix';
-import { MAX_SERIES, dataKey, describeToken, fitRange, iso, requestSpec, seriesFrom } from '@/lib/spec-edit';
+import { MAX_SERIES, dataKey, describeToken, fitRange, iso, noteIndices, requestSpec, seriesFrom } from '@/lib/spec-edit';
 import { ChartSkeleton, StageError, StageNote, UnavailableNotice } from './ChartStage';
 import ShareSheet, { type Shared } from './ShareSheet';
+import { BUILDER_W } from '@/lib/charts/layout';
+import AnnotationsDrawer, { type NoteView } from './AnnotationsDrawer';
 import SpecChips, { type Edit, type OpenKey } from './SpecChips';
 
 const DEBOUNCE_MS = 500;
@@ -86,6 +88,8 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
     const [retryIn, setRetryIn] = useState(0);
     const [daily, setDaily] = useState(false);
     const [open, setOpen] = useState<OpenKey>(null);
+    const [noteView, setNoteView] = useState<NoteView>(null);   // the annotation open in the drawer
+    useEffect(() => { if (open !== 'notes') setNoteView(null); }, [open]);
     const [edits, setEdits] = useState(0);
     const [shareOpen, setShareOpen] = useState(false);
     const [shareSignIn, setShareSignIn] = useState(false);
@@ -334,7 +338,7 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
     };
 
     // ---------- view ----------
-    const chartSpec = useMemo(() => (shown && spec ? { ...shown.spec, variant: spec.variant, theme: spec.theme, title: spec.title } : shown?.spec), [shown, spec?.variant, spec?.theme, spec?.title]); // eslint-disable-line react-hooks/exhaustive-deps
+    const chartSpec = useMemo(() => (shown && spec ? { ...shown.spec, variant: spec.variant, theme: spec.theme, title: spec.title, aside: spec.aside, aspect: spec.aspect } : shown?.spec), [shown, spec?.variant, spec?.theme, spec?.title, spec?.aside, spec?.aspect]); // eslint-disable-line react-hooks/exhaustive-deps
     const tickers = useMemo(() => [...(spec?.series.map(s => s.label) ?? []), ...fixes.map(f => f.options[f.chosen].label)], [spec, fixes]);
     const marks = useMemo(() => fixes.map(f => ({ from: f.from, to: f.options[f.chosen].label })), [fixes]);
     const guess = useMemo(() => tokensIn(typed).slice(0, MAX_SERIES).map(t => t.text.replace(/^\$/, '').toUpperCase()), [typed]);
@@ -343,6 +347,7 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
     const walletEmpty = !!(spec?.wallet && shown && (shown.data.wallet?.trades.length ?? 0) === 0 && !loading && !thinking);
     const lastAt = shown ? new Date(shown.data.generated_at * 1000).toISOString().slice(11, 16) : undefined;
     const price = shown?.data.stats.last ?? 0;
+    const prices = shown?.data.series.map(s => ({ label: s.label, price: s.candles[s.candles.length - 1][4] })) ?? [];
     const walletToken = spec?.wallet ? spec.series.find(s => s.kind === 'onchain' && s.address === spec.wallet?.token)?.label ?? 'token' : '';
 
     const widen = () => edit(s => {
@@ -350,14 +355,21 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
         return { ...s, range: fitRange({ ...s.range, from: iso(Date.parse(s.range.from) - span).slice(0, 10) + 'T00:00:00Z' }, 'from') };
     });
     const onPlotClick = (t: number) => {
+        setNoteView(spec?.annotations.length ?? 0);   // the new, still unnamed note opens to be written
         edit(s => ({ ...s, annotations: [...s.annotations, { at: iso(t * 1000), label: '' }] }));
+        setOpen('notes');
+    };
+    const onNoteClick = (note: { label: string; t: number }) => {
+        const [i] = spec ? noteIndices(spec, [note]) : [];
+        if (i === undefined) return;
+        setNoteView(i);
         setOpen('notes');
     };
 
     return (
         <div style={{ minHeight: '100vh', background: 'var(--bg-tint)', color: 'var(--text-primary)' }}>
             <SiteHeader account={account} onHome={onHome} padX={80} maxWidth={1520} />
-            <main style={{ width: 1280, maxWidth: '100%', boxSizing: 'border-box', margin: '0 auto', padding: '0 24px 96px', display: 'flex', flexDirection: 'column', gap: 20 }}>
+            <main style={{ width: 1440, maxWidth: '100%', boxSizing: 'border-box', margin: '0 auto', padding: '0 24px 96px', display: 'flex', flexDirection: 'column', gap: 20 }}>
                 {authNotice && <div role="alert" className="bld-banner" style={{ color: 'var(--negative)' }}>Sign-in failed. {authNotice}</div>}
 
                 <div className="bld-row">
@@ -419,11 +431,12 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
                     <ChartSkeleton loading={thinking || loading} done={arrived} tokens={guess} found={arrived && shown ? shown.spec.series.map(x => x.label) : []} />
                 ) : chartSpec && shown ? (
                     <div style={{ position: 'relative' }}>
-                        <div className={skelOut ? 'bld-arrive' : undefined} data-in={chartIn || undefined}>
+                        <div className={skelOut ? 'bld-arrive' : undefined} data-in={chartIn || undefined} style={{ position: 'relative', maxWidth: BUILDER_W, marginInline: 'auto' }}>
                             <div style={{ opacity: down ? 0.3 : loading ? 0.6 : 1, transition: 'opacity var(--dur-state)' }}>
-                                <ChartView spec={chartSpec} data={shown.data} wordmark plotHeight={430} tag={suggested ? 'Suggested' : undefined} subtitle={suggested ? 'last 90 days' : undefined}
-                                    animateIn={skelOut} hoverHint="Click to add an annotation" onPlotClick={onPlotClick} />
+                                <MultiLayerCanvas spec={chartSpec} data={shown.data} wordmark tag={suggested ? 'Suggested' : undefined} subtitle={suggested ? 'last 90 days' : undefined}
+                                    animateIn={skelOut} hoverHint="Click to add an annotation" onPlotClick={onPlotClick} onNoteClick={onNoteClick} maxWidth={BUILDER_W} />
                             </div>
+                            {spec && <AnnotationsDrawer open={open === 'notes'} spec={spec} data={shown.data} edit={edit} onClose={() => setOpen(null)} view={noteView} onView={setNoteView} />}
                         </div>
                         {skelOut && <div className="bld-skel-out" data-out={skelFade || undefined}><ChartSkeleton complete loading={false} found={shown.spec.series.map(x => x.label)} /></div>}
                         {down && <UnavailableNotice retryIn={retryIn} lastAt={lastAt} onRetry={() => lastRun.current?.()} />}
@@ -438,7 +451,7 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
 
                 {spec && !thinking && (
                     <div style={{ animation: 'pl-lnd-in var(--dur-xfade) var(--ease-enter) both' }}>
-                        <SpecChips spec={spec} edit={edit} open={open} setOpen={setOpen} preview={chartSpec && shown ? { spec: chartSpec, data: shown.data } : undefined} maxNote={maxNote} onMaxNote={setMaxNote} />
+                        <SpecChips spec={spec} edit={edit} open={open} setOpen={setOpen} maxNote={maxNote} onMaxNote={setMaxNote} />
                     </div>
                 )}
                 {warnings.length > 0 && (
@@ -449,7 +462,7 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
                 </div>
             </main>
             {shareOpen && spec && (
-                <ShareSheet shared={shared} price={price} busy={sharing} error={shareError} signedIn={auth.status === 'in'} onCreate={create} onClose={() => setShareOpen(false)} />
+                <ShareSheet shared={shared} price={price} prices={prices} busy={sharing} error={shareError} signedIn={auth.status === 'in'} onCreate={create} onClose={() => setShareOpen(false)} />
             )}
         </div>
     );

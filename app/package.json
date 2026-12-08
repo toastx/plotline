@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --test lib/charts/model.test.ts lib/charts/plotline.test.ts lib/charts/layout.test.ts lib/client-api.test.ts lib/client-api.anon.test.ts lib/prompt-fix.test.ts"
+    "test": "vitest run"
   },
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2",
@@ -19,10 +19,13 @@
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
-    "@types/node": "^20",
+    "@types/node": "^22.20.7",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.5.1",
     "tailwindcss": "4.3.3",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^5.1.2"
   }
 }

@@ -1,6 +1,6 @@
 // Run with `npm test`.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { limitTokens, replaceName, tokensIn } from './prompt-fix.ts';
 
 test('replaceName swaps one whole word, with or without a $', () => {

@@ -22,10 +22,9 @@ The `demo` chart id works without a database or login:
 | `/` | builder: prompt -> live preview, editable spec, Create link / Call it, share menu |
 | `/c/demo` | share page (og:image, twitter card, live chart, CTA) |
 | `/e/demo` | bare iframe page (`frame-ancestors *`) |
-| `/api/render/demo?size=card&format=png` | `size=card\|icon\|embed` (1200x630, 600x600, 800x400), `format=png\|svg` |
-| `/directions` | all three variants, dark + light, against the live demo data |
+| `/api/render/demo?size=card&format=png` | `size=card\|icon\|embed` (width 1200, 600, 800; the height follows the chart's `aspect`), `format=png\|svg` |
 
-`API_URL`, `INTERNAL_API_KEY` and `SITE_URL` are server-only. The builder calls the Rust session routes from the browser at `NEXT_PUBLIC_API_URL` with the Supabase access token (`getAccessToken` in `lib/client-api.ts`). `npm test` runs the model and client checks, `npm run build` the production build.
+`API_URL`, `INTERNAL_API_KEY` and `SITE_URL` are server-only. The builder calls the Rust session routes from the browser at `NEXT_PUBLIC_API_URL` with the Supabase access token (`getAccessToken` in `lib/client-api.ts`). `npm test` (vitest) runs the model, layout and client checks, `npm run build` the production build.
 
 ## Login (Supabase)
 
@@ -46,8 +45,8 @@ Without `NEXT_PUBLIC_SUPABASE_ANON_KEY` the app still builds and runs, login is 
 ## Layout
 
 - `lib/charts/model.ts`: `(ChartSpec, ChartData)` -> time-placed model, number/time formatting.
-- `lib/charts/directions.tsx`: the `hairline`, `heat` and `report` renderers, `(spec, data, size, hover?) -> SVG`.
-- `components/dashboard/MultiLayerCanvas.tsx`: interactive canvas chart `(spec, data)`.
+- `lib/charts/plotline-svg.ts`: the static `heat` / `hairline` / `report` SVG (PNG cards, `format=svg`). `lib/charts/layout.ts`: card ratio and the plot / aside boxes both renderers share.
+- `components/dashboard/MultiLayerCanvas.tsx`: interactive canvas chart `(spec, data)`, drawn at `spec.aspect` with `spec.aside` beside the plot.
 - `components/builder/`: the `/` page (`Builder`, `SpecEditor`, `SharePanel`, `AccountMenu`, `MyCharts`). `lib/client-api.ts`: browser client for the session routes.
 - `lib/api.ts`: server-only Rust client. `lib/render.ts`: SVG -> PNG via resvg with the Geist TTFs in `assets/fonts`.
 - `lib/auth.ts`: Supabase browser client, `useAuth`, the three sign-in methods. `app/auth/callback/route.ts`: OAuth code exchange. No proxy/middleware: nothing on the Next server reads the session.

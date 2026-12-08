@@ -2,12 +2,15 @@
 // No CSS variables or HTML elements so `@resvg/resvg-js` rasterizes it identically to the browser chart.
 import React from 'react';
 import type { ChartData, ChartSpec, LineStyle } from '@plotline/types';
-import type { Size } from './directions';
 import {
     buildModel, fmtDay, fmtPct, fmtSignedUsd, partsText,
     splitPrice, thin, timeTicks, fmtPctTick, fmtPrice,
 } from './model';
+import { frame, wrap } from './layout';
 import { PAD, overlays, pctOf, resolveSeriesStyles, walletLine, windowLines, type PlotLine } from './plotline';
+
+/** Output size: `W` fixes the width, the height follows from `spec.aspect`. `static` is for resvg (fixed width/height attributes). */
+export type Size = { W: number; k: number; card?: boolean; wordmark?: boolean; static?: boolean; id?: string };
 
 const h = React.createElement;
 type El = React.ReactElement;
@@ -78,7 +81,8 @@ function scaledGeometry(
 export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size): El {
     const dark = spec.theme.mode === 'dark';
     const th = themeColors(dark);
-    const { W, H, k, card, wordmark } = size;
+    const { W, k, card, wordmark } = size;
+    const { H, plot, aside } = frame(W, spec.aspect, k, !!spec.aside);
     const uid = size.id ?? 'pl';
     const variant = spec.variant ?? 'heat';
 
@@ -165,8 +169,7 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
     }
 
     // Plot area
-    const headerH = 104, footerH = 34;
-    const px = P, py = headerH * k, pw = W - 2 * P, ph = H - (headerH + footerH) * k;
+    const { x: px, y: py, w: pw, h: ph } = plot;
     const avg = m.wallet?.avgBuy;
     const g = scaledGeometry(lines, from, to, px, py, pw, ph, k, avg ? [pctOf(lines[walletLine(m)], avg)] : []);
     const o = overlays(m, lines, g.logicalGeo);
@@ -280,6 +283,12 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
             add('rect', { x: sx_, y: sy_, width: sw, height: pillH, rx: pillH / 2, fill: s.up ? th.pos : th.neg });
             txt(sx_ + sw / 2, sy_ + pillH / 2, s.text, 11.5 * k, { w: 500, fill: th.bg, a: 'middle' });
         }
+    }
+
+    if (aside && spec.aside) {
+        const fs = 13 * k, lineH = 20 * k;
+        wrap(spec.aside, Math.floor(aside.w / (fs * 0.57))).slice(0, Math.floor(aside.h / lineH))
+            .forEach((line, i) => txt(aside.x, aside.y + lineH * (i + 0.5), line, fs, { fill: th.secondary }));
     }
 
     // Footer

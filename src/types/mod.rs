@@ -15,42 +15,12 @@ pub enum Variant {
     Heat,
     Hairline,
     Report,
-    Paper,
-    Candle,
-    Hatch,
-    Margin,
-    Lime,
-    Cobalt,
-    Yellow,
-    Mint,
-    Bubble,
-    Strip,
-    Rule,
-    Block,
-    Split,
 }
 
 impl Variant {
     /// Every variant, for the LLM schema and prompt. `name` is an exhaustive match, so adding a
     /// variant without a name fails to compile; the `variants_are_all_listed` test checks this list.
-    pub const ALL: [Self; 16] = [
-        Self::Heat,
-        Self::Hairline,
-        Self::Report,
-        Self::Paper,
-        Self::Candle,
-        Self::Hatch,
-        Self::Margin,
-        Self::Lime,
-        Self::Cobalt,
-        Self::Yellow,
-        Self::Mint,
-        Self::Bubble,
-        Self::Strip,
-        Self::Rule,
-        Self::Block,
-        Self::Split,
-    ];
+    pub const ALL: [Self; 3] = [Self::Heat, Self::Hairline, Self::Report];
 
     /// The wire name, identical to the serde one.
     pub const fn name(self) -> &'static str {
@@ -58,21 +28,23 @@ impl Variant {
             Self::Heat => "heat",
             Self::Hairline => "hairline",
             Self::Report => "report",
-            Self::Paper => "paper",
-            Self::Candle => "candle",
-            Self::Hatch => "hatch",
-            Self::Margin => "margin",
-            Self::Lime => "lime",
-            Self::Cobalt => "cobalt",
-            Self::Yellow => "yellow",
-            Self::Mint => "mint",
-            Self::Bubble => "bubble",
-            Self::Strip => "strip",
-            Self::Rule => "rule",
-            Self::Block => "block",
-            Self::Split => "split",
         }
     }
+}
+
+/// Plot proportions; cosmetic only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub enum Aspect {
+    #[default]
+    #[serde(rename = "16:9")]
+    #[ts(rename = "16:9")]
+    Wide,
+    #[serde(rename = "4:3")]
+    #[ts(rename = "4:3")]
+    Standard,
+    #[serde(rename = "1:1")]
+    #[ts(rename = "1:1")]
+    Square,
 }
 
 /// One plotted series, tagged by `kind`.
@@ -203,6 +175,12 @@ pub struct ChartSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub prompt: Option<String>,
+    /// Free side text shown next to the plot. User-set, never produced by the LLM.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub aside: Option<String>,
+    #[serde(default)]
+    pub aspect: Aspect,
 }
 
 /// Candle width picked from the range span (ARCHITECTURE §4.2).
@@ -480,6 +458,7 @@ mod tests {
         let cfg = Config::default();
         let decls = [
             decl::<Variant>(&cfg),
+            decl::<Aspect>(&cfg),
             decl::<SeriesSpec>(&cfg),
             decl::<Range>(&cfg),
             decl::<AnchorKind>(&cfg),
@@ -526,7 +505,7 @@ mod tests {
 
     #[test]
     fn variants_are_all_listed() {
-        assert_eq!(Variant::ALL.len(), 16);
+        assert_eq!(Variant::ALL.len(), 3);
         for (i, v) in Variant::ALL.iter().enumerate() {
             let json = serde_json::to_string(v).expect("serialize");
             assert_eq!(json, format!("\"{}\"", v.name()));
@@ -534,7 +513,7 @@ mod tests {
             assert!(!Variant::ALL[..i].contains(v), "duplicate {}", v.name());
         }
         assert_eq!(Variant::default(), Variant::Heat);
-        assert!(serde_json::from_str::<Variant>("\"neon\"").is_err());
+        assert!(serde_json::from_str::<Variant>("\"lime\"").is_err());
     }
 
     #[test]
@@ -553,5 +532,12 @@ mod tests {
         assert_eq!(spec.variant, Variant::Heat);
         assert_eq!(spec.theme, Theme::default());
         assert!(spec.annotations.is_empty());
+        assert_eq!((spec.aspect, spec.aside), (Aspect::Wide, None));
+        assert_eq!(serde_json::to_value(Aspect::Square).unwrap(), "1:1");
+    }
+
+    #[test]
+    fn removed_variant_fails_to_parse() {
+        assert!(serde_json::from_str::<Variant>("\"lime\"").is_err());
     }
 }

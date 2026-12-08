@@ -11,6 +11,7 @@ const MAX_SERIES: usize = 3;
 const MAX_RANGE_DAYS: i64 = 730;
 const MAX_ANNOTATIONS: usize = 20;
 const MAX_TEXT_CHARS: usize = 120;
+const MAX_ASIDE_CHARS: usize = 500;
 
 /// True for a plausible Solana address: 32 to 44 base58 characters.
 pub fn is_solana_address(s: &str) -> bool {
@@ -51,6 +52,11 @@ pub fn validate(spec: &ChartSpec, now: DateTime<Utc>) -> Result<(), AppError> {
         );
     if texts.into_iter().any(|t| t.chars().count() > MAX_TEXT_CHARS) {
         return invalid("title, labels and annotations are limited to 120 characters");
+    }
+    if let Some(a) = &spec.aside
+        && (a.trim().is_empty() || a.chars().count() > MAX_ASIDE_CHARS)
+    {
+        return invalid("aside must be 1 to 500 characters");
     }
     if spec.annotations.len() > MAX_ANNOTATIONS {
         return invalid("a chart takes at most 20 annotations");
@@ -119,6 +125,8 @@ mod tests {
             wallet: None,
             theme: Theme::default(),
             prompt: None,
+            aside: None,
+            aspect: Default::default(),
         }
     }
 
@@ -172,6 +180,15 @@ mod tests {
         s.theme.accent = "#4ADE80".into();
         s.title = "x".repeat(121);
         assert!(validate(&s, now()).is_err());
+    }
+
+    #[test]
+    fn aside_is_limited_to_500_chars_and_not_blank() {
+        let mut s = spec(1, "2026-09-03T00:00:00Z", None);
+        for (aside, ok) in [("x".repeat(500), true), ("x".repeat(501), false), ("  ".into(), false)] {
+            s.aside = Some(aside);
+            assert_eq!(validate(&s, now()).is_ok(), ok);
+        }
     }
 
     #[test]

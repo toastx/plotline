@@ -2,19 +2,13 @@
 import path from 'node:path';
 import type { ReactElement, ReactNode } from 'react';
 import { Resvg } from '@resvg/resvg-js';
-import type { ChartData, ChartSpec, Variant } from '@plotline/types';
-import { CARD, EMBED, ICON, type Size } from '@/lib/charts/directions';
-import { renderPlotlineSvg } from '@/lib/charts/plotline-svg';
-import { PLOTLINE_VARIANTS, STYLES } from '@/lib/charts/styles';
+import type { ChartData, ChartSpec } from '@plotline/types';
+import { renderPlotlineSvg, type Size } from '@/lib/charts/plotline-svg';
 
-export const SIZES: Record<string, Size> = { card: CARD, icon: ICON, embed: EMBED };
+export const SIZES: Record<string, Size> = { card: { W: 1200, k: 1.55, card: true }, icon: { W: 600, k: 1, card: true }, embed: { W: 800, k: 1 } };
 
 // Only the weights the styles draw with; resvg takes the nearest weight for anything else
-const FONT_FILES = [
-    'Geist-Regular', 'Geist-Medium', 'Geist-SemiBold', 'GeistMono-Regular', 'GeistMono-Medium',
-    'Newsreader-Regular', 'Newsreader-Bold', 'Newsreader-Italic', 'IBMPlexSans-Regular', 'IBMPlexSans-SemiBold',
-    'Archivo-Bold', 'Archivo-ExtraCondensedBlack', 'BricolageGrotesque-Bold', 'BricolageGrotesque-ExtraBold', 'Bangers-Regular', 'ComicNeue-Bold', 'SchibstedGrotesk-Regular', 'SchibstedGrotesk-Bold',
-]
+const FONT_FILES = ['Geist-Regular', 'Geist-Medium', 'Geist-SemiBold', 'GeistMono-Regular', 'GeistMono-Medium']
     .map(f => path.join(process.cwd(), 'assets', 'fonts', `${f}.ttf`));
 
 // Next forbids react-dom/server in route code. The renderers only emit plain SVG elements, so serialise them directly.
@@ -32,11 +26,7 @@ function toXml(n: ReactNode): string {
     return `<${type as string}${attrs}${css ? ` style="${esc(css)}"` : ''}>${toXml(children as ReactNode)}</${type as string}>`;
 }
 
-/** Saved charts keep the card renderer they always had; the newer styles (and any explicit `style`) go through the registry. */
-export function renderSvg(spec: ChartSpec, data: ChartData, size: Size, style?: Variant): string {
-    const variant = style ?? spec.variant, sized = { ...size, static: true };
-    return toXml(style || !PLOTLINE_VARIANTS.has(variant) ? STYLES[variant](spec, data, sized).svg() : renderPlotlineSvg(spec, data, sized));
-}
+export const renderSvg = (spec: ChartSpec, data: ChartData, size: Size): string => toXml(renderPlotlineSvg(spec, data, { ...size, static: true }));
 
 export function renderPng(svg: string): Uint8Array {
     const font = { fontFiles: FONT_FILES, loadSystemFonts: false, defaultFontFamily: 'Geist', sansSerifFamily: 'Geist', monospaceFamily: 'Geist Mono' };

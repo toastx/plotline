@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import SharePageView from "@/components/share/SharePageView";
 import { getChartDataOnce, getChartOnce } from "@/lib/api";
+import { heightFor } from "@/lib/charts/layout";
 import { fmtPct, fmtPrice } from "@/lib/charts/model";
 
 // Blocks on params and the Rust API; the route can't be prerendered per id anyway.
@@ -19,7 +20,7 @@ export async function generateMetadata({ params, searchParams }: PageProps<"/c/[
   const description = since == null || !a ? (spec.prompt ?? spec.title) : `${spec.title}. ${a.kind === "called" ? "Shared" : "Published"} at ${fmtPrice(a.price)}, ${fmtPct(since)} since.`;
   // `t` rolls hourly so re-crawls get a fresh card. `s` only makes the URL unique (it busts X's per-URL card cache); the card image ignores it.
   const share = typeof s === "string" && /^\d{1,12}$/.test(s) ? `&s=${s}` : "";
-  const image = { url: `/api/render/${encodeURIComponent(id)}?size=card&t=${Math.floor(Date.now() / HOUR_MS)}${share}`, width: 1200, height: 630, alt: description };
+  const image = { url: `/api/render/${encodeURIComponent(id)}?size=card&t=${Math.floor(Date.now() / HOUR_MS)}${share}`, width: 1200, height: heightFor(1200, spec.aspect), alt: description };
   return {
     title,
     description,

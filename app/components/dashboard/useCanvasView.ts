@@ -56,8 +56,8 @@ type Opts = {
      */
     plotY: (H: number, W: number) => [number, number, number];
     draw: (f: Frame) => boolean;
-    /** A click on the plot (not a drag) reports the time under the pointer. */
-    onClick?: (t: number) => void;
+    /** A click on the plot (not a drag) reports the time under the pointer and where it landed. */
+    onClick?: (t: number, x: number, y: number) => void;
 };
 
 export function useCanvasView(o: Opts) {
@@ -236,7 +236,7 @@ export function useCanvasView(o: Opts) {
             c.to = clampCenter(c.x + c.v * FLING, span.current.to);
             drag.current = null;
             const t = d.moved ? null : timeOf(localX(e));
-            if (t !== null) o.onClick?.(t);
+            if (t !== null) o.onClick?.(t, localX(e), localY(e));
             kickRef.current();
         },
         onPointerCancel: () => { drag.current = null; adrag.current = null; },
