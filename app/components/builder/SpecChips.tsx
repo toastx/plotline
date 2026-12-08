@@ -1,25 +1,25 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { Calendar, Check, MapPin, MessageSquare, Palette, Plus, Wallet, X } from 'lucide-react';
-import type { AnchorKind, ChartData, ChartSpec, LineStyle, SeriesSpec, SeriesTheme, TokenResult } from '@plotline/types';
+import { Calendar, MapPin, MessageSquare, Palette, Plus, Type, Wallet, X } from 'lucide-react';
+import type { AnchorKind, ChartSpec, LineStyle, SeriesSpec, SeriesTheme, TokenResult, Variant } from '@plotline/types';
 import { Button, Chip, TextField, TokenLogo } from '@/components/ui/core';
 import { AccentPicker, DateRangePicker, SegmentedControl, type RangePreset } from '@/components/ui/forms';
-import DirectionChart from '@/components/charts/DirectionChart';
-import { EMBED } from '@/lib/charts/directions';
-import { STYLES } from '@/lib/charts/styles';
 import { Popover, TokenSearch, useDismiss, type TokenOption } from '@/components/ui/overlays';
+import { ASPECTS } from '@/lib/charts/layout';
 import { fmtDay } from '@/lib/charts/model';
 import { resolveSeriesStyles } from '@/lib/charts/plotline';
 import { ApiFailure, isAbort, searchTokens } from '@/lib/client-api';
 import {
-    BASE58, MAX_ANNOTATIONS, MAX_SERIES, MAX_TEXT, daysAgo, fitRange, midpoint, rangeLabel, sameSeries, describeToken, seriesFrom, seriesKey, without,
+    BASE58, MAX_ASIDE, MAX_SERIES, MAX_TEXT, daysAgo, fitRange, midpoint, rangeLabel, sameSeries, describeToken, seriesFrom, seriesKey, without,
 } from '@/lib/spec-edit';
 
 export type Edit = (fn: (s: ChartSpec) => ChartSpec) => void;
-export type OpenKey = 'style' | 'range' | 'anchor' | 'notes' | 'wallet' | 'theme' | 'add' | `swap:${number}` | null;
+export type OpenKey = 'style' | 'text' | 'range' | 'anchor' | 'notes' | 'wallet' | 'theme' | 'add' | `swap:${number}` | null;
 
-const VARIANTS = (Object.keys(STYLES) as ChartSpec['variant'][]).map(id => ({ id, name: id[0].toUpperCase() + id.slice(1) }));
+// `satisfies` fails to compile when a variant is added to the generated type and not named here
+const VARIANT_NAMES = { heat: 'Heat', hairline: 'Hairline', report: 'Report' } satisfies Record<Variant, string>;
+const VARIANT_OPTIONS = (Object.keys(VARIANT_NAMES) as Variant[]).map(value => ({ value, label: VARIANT_NAMES[value] }));
 const PRESET_DAYS: Record<Exclude<RangePreset, 'Live'>, number> = { '7D': 7, '30D': 30, '90D': 90, '1Y': 365, '2Y': 730 };
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
@@ -79,18 +79,16 @@ function WalletMenu({ spec, edit }: { spec: ChartSpec; edit: Edit }) {
 }
 
 /** The spec as a row of chips. Each opens its popover; every change goes through `edit` (which re-previews). */
-export default function SpecChips({ spec, edit, open, setOpen, preview, maxNote, onMaxNote }: {
+export default function SpecChips({ spec, edit, open, setOpen, maxNote, onMaxNote }: {
     spec: ChartSpec;
     edit: Edit;
     open: OpenKey;
     setOpen: (k: OpenKey) => void;
-    /** The chart as it is now, drawn in every style in the picker (absent while it loads). */
-    preview?: { spec: ChartSpec; data: ChartData };
     /** Show the "Max 3 tokens. Swap one" pill (from the prompt, or from trying to add a fourth). */
     maxNote: boolean;
     onMaxNote: (v: boolean) => void;
 }) {
-    const ref = useDismiss<HTMLDivElement>(open !== null, () => setOpen(null));
+    const ref = useDismiss<HTMLDivElement>(open !== null && open !== 'notes', () => setOpen(null)); // the annotations drawer lives outside the chips and closes itself
     const toggle = (k: Exclude<OpenKey, null>) => setOpen(open === k ? null : k);
     const pop = (k: OpenKey, node: ReactNode, align: 'left' | 'right' = 'left') => open === k && (
         <div style={{ position: 'absolute', bottom: 40, [align]: 0, zIndex: 20 }}>{node}</div>
@@ -120,7 +118,6 @@ export default function SpecChips({ spec, edit, open, setOpen, preview, maxNote,
         const days = Math.round((Date.now() - Date.parse(spec.range.from)) / 864e5);
         return (Object.keys(PRESET_DAYS) as (keyof typeof PRESET_DAYS)[]).find(k => Math.abs(PRESET_DAYS[k] - days) <= 1);
     })();
-    const v = VARIANTS.find(x => x.id === spec.variant) ?? VARIANTS[0];
     const dark = spec.theme.mode === 'dark';
     const styles = resolveSeriesStyles(spec.theme, spec.series.length);
     const editSeriesTheme = (i: number, patch: Partial<SeriesTheme>) => edit(s => {
@@ -137,30 +134,25 @@ export default function SpecChips({ spec, edit, open, setOpen, preview, maxNote,
     });
     const anchor = spec.anchor;
     const anchorWord = (k: AnchorKind) => (k === 'called' ? 'Shared' : 'Published');
-    const patchNote = (i: number, p: Partial<ChartSpec['annotations'][number]>) => edit(s => ({ ...s, annotations: s.annotations.map((a, j) => (j === i ? { ...a, ...p } : a)) }));
 
     return (
         <div ref={ref} style={{ display: 'flex', gap: 8, justifyContent: 'center', alignItems: 'flex-start', flexWrap: 'wrap' }}>
-            {wrap(<Chip icon={Palette} label={v.name} caret active={open === 'style'} onClick={() => toggle('style')} />, 'style', (
-                <Popover width={600} title="Style" onClose={() => setOpen(null)} padding={16}>
-                    <span style={{ font: '400 12px/16px var(--font-mono)', color: 'var(--text-tertiary)', marginTop: -8 }}>Sets the look of the shared image card.</span>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12, maxHeight: 440, overflowY: 'auto', padding: 4, margin: -4 }}>
-                        {VARIANTS.map(x => {
-                            const cur = x.id === spec.variant;
-                            return (
-                                <button key={x.id} type="button" onClick={() => { edit(s => ({ ...s, variant: x.id })); setOpen(null); }}
-                                    style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 8, borderRadius: 16, cursor: 'pointer', background: 'transparent', color: 'inherit', textAlign: 'left', border: `1px solid ${cur ? 'var(--accent-secondary)' : 'var(--border-hairline)'}`, boxShadow: cur ? '0 0 0 4px var(--focus-halo)' : 'none' }}>
-                                    <div style={{ aspectRatio: `${EMBED.W} / ${EMBED.H}`, borderRadius: 10, background: 'var(--surface-1)', overflow: 'hidden' }}>
-                                        {preview && <DirectionChart spec={{ ...preview.spec, variant: x.id }} data={preview.data} size={{ ...EMBED, id: `pick-${x.id}` }} />}
-                                    </div>
-                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 4px', height: 20 }}>
-                                        <span style={{ font: '500 13px/16px var(--font-sans)' }}>{x.name}</span>
-                                        {cur && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, font: '500 12px/16px var(--font-sans)', color: 'var(--accent-ink)' }}><Check size={14} />Current</span>}
-                                    </div>
-                                </button>
-                            );
-                        })}
-                    </div>
+            {wrap(<Chip icon={Palette} label={`${VARIANT_NAMES[spec.variant]} · ${spec.aspect}`} caret active={open === 'style'} onClick={() => toggle('style')} />, 'style', (
+                <Popover width={320} title="Style" onClose={() => setOpen(null)} padding={16}>
+                    <SegmentedControl fullWidth value={spec.variant} options={VARIANT_OPTIONS} onChange={variant => edit(s => ({ ...s, variant }))} />
+                    <SegmentedControl fullWidth value={spec.aspect} options={ASPECTS} onChange={aspect => edit(s => ({ ...s, aspect }))} />
+                </Popover>
+            ))}
+
+            {wrap(<Chip icon={Type} label="Text" caret active={open === 'text'} onClick={() => toggle('text')} />, 'text', (
+                <Popover width={340} title="Text" onClose={() => setOpen(null)} padding={16}>
+                    <TextField size="sm" label="Title" maxLength={MAX_TEXT} value={spec.title} onChange={e => edit(s => ({ ...s, title: e.target.value }))} />
+                    <label className="ui-field">
+                        <span className="ui-field-label">Aside</span>
+                        <textarea className="ui-textarea" rows={4} maxLength={MAX_ASIDE} value={spec.aside ?? ''}
+                            onChange={e => edit(s => (e.target.value.trim() ? { ...s, aside: e.target.value } : without(s, 'aside')))} />
+                        <span className="ui-field-hint">{spec.aside?.length ?? 0}/{MAX_ASIDE}. Shown beside the plot.</span>
+                    </label>
                 </Popover>
             ))}
 
@@ -198,20 +190,7 @@ export default function SpecChips({ spec, edit, open, setOpen, preview, maxNote,
                 </Popover>
             ))}
 
-            {wrap(<Chip icon={MessageSquare} label={spec.annotations.length ? String(spec.annotations.length) : '+'} caret={spec.annotations.length > 0} active={open === 'notes'} onClick={() => toggle('notes')} />, 'notes', (
-                <Popover width={340} title={`Annotations ${spec.annotations.length}/${MAX_ANNOTATIONS}`} onClose={() => setOpen(null)} padding={16}>
-                    {spec.annotations.map((a, i) => (
-                        <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 16, background: 'var(--surface-2)' }}>
-                            <div style={{ display: 'flex', gap: 6 }}>
-                                <TextField size="sm" autoFocus={!a.label} aria-label="Annotation label" placeholder="Add a note" maxLength={MAX_TEXT} value={a.label} onChange={e => patchNote(i, { label: e.target.value })} style={{ flex: 1 }} />
-                                <Button variant="ghost" size="sm" iconOnly icon={X} aria-label="Remove annotation" onClick={() => edit(s => ({ ...s, annotations: s.annotations.filter((_, j) => j !== i) }))} />
-                            </div>
-                            <TextField size="sm" mono type="datetime-local" aria-label="Annotation time (UTC)" value={a.at.slice(0, 16)} onChange={e => e.target.value && patchNote(i, { at: `${e.target.value}:00Z` })} />
-                        </div>
-                    ))}
-                    <Button variant="secondary" size="sm" icon={Plus} disabled={spec.annotations.length >= MAX_ANNOTATIONS} onClick={() => edit(s => ({ ...s, annotations: [...s.annotations, { at: midpoint(s.range), label: '' }] }))}>Add annotation</Button>
-                </Popover>
-            ), 'right')}
+            <Chip icon={MessageSquare} label={spec.annotations.length ? String(spec.annotations.length) : '+'} caret={spec.annotations.length > 0} active={open === 'notes'} onClick={() => toggle('notes')} title="Annotations" />
 
             {wrap(<Chip icon={Wallet} label={spec.wallet ? short(spec.wallet.address) : '+'} active={!!spec.wallet || open === 'wallet'} onClick={() => toggle('wallet')} onRemove={spec.wallet ? () => edit(s => without(s, 'wallet')) : undefined} />, 'wallet', <WalletMenu spec={spec} edit={edit} />, 'right')}
 

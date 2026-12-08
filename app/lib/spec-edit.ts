@@ -4,6 +4,7 @@ import type { ChartSpec, SeriesSpec, TokenResult } from '@plotline/types';
 export const MAX_SERIES = 3;
 export const MAX_ANNOTATIONS = 20;
 export const MAX_TEXT = 120;
+export const MAX_ASIDE = 500;
 export const MAX_RANGE_MS = 730 * 864e5;
 export const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/; // Solana address
 
@@ -34,7 +35,7 @@ export function fitRange(r: ChartSpec['range'], edited: 'from' | 'to'): ChartSpe
 
 /** Annotations without a label are still being typed, so they stay local until named. */
 export const requestSpec = (s: ChartSpec): ChartSpec => ({ ...s, annotations: s.annotations.filter(a => a.label.trim()) });
-/** What the server computes from: cosmetic fields (variant, theme, title) need no round trip. */
+/** What the server computes from: cosmetic fields (variant, aspect, theme, title, aside) need no round trip. */
 export const dataKey = (s: ChartSpec) => { const r = requestSpec(s); return JSON.stringify([r.series, r.range, r.anchor, r.annotations, r.wallet]); };
 
 /** "Last 90 days" for a live range whose start is a round number of days ago, else "Oct 3 – Live" / "Oct 3 – Nov 14". */
@@ -44,4 +45,18 @@ export function rangeLabel(r: ChartSpec['range'], fmtDay: (t: number) => string)
     const days = Math.round((Date.now() - from) / 864e5);
     const near = [7, 30, 90, 365, 730].find(d => Math.abs(d - days) <= 1);
     return near ? (near === 365 ? 'Last year' : near === 730 ? 'Last 2 years' : `Last ${near} days`) : `${fmtDay(from / 1000)} – Live`;
+}
+
+/**
+ * Which `spec.annotations` the chart means by the notes it reports (their text and the candle time they sit on):
+ * for each, the closest annotation with that text, every annotation used once.
+ */
+export function noteIndices(spec: ChartSpec, notes: { label: string; t: number }[]): number[] {
+    const used = new Set<number>(), gap = (i: number, t: number) => Math.abs(Date.parse(spec.annotations[i].at) / 1000 - t), out: number[] = [];
+    for (const n of notes) {
+        let best = -1;
+        spec.annotations.forEach((a, i) => { if (a.label === n.label && !used.has(i) && (best < 0 || gap(i, n.t) < gap(best, n.t))) best = i; });
+        if (best >= 0) { used.add(best); out.push(best); }
+    }
+    return out;
 }

@@ -20,11 +20,13 @@ const sheet = { width: 520, maxWidth: '100%', maxHeight: '100%', overflow: 'auto
  * step 2 shows the live link and every way to share it. `inline` renders step 2 as a static, inert panel
  * (no scrim, close button or actions), for showing the sheet on a page.
  */
-export default function ShareSheet({ shared, price, busy, error, signedIn, onCreate, onClose, inline = false, at, preview }: {
+export default function ShareSheet({ shared, price, prices = [], busy, error, signedIn, onCreate, onClose, inline = false, at, preview }: {
     /** Set once the chart exists. */
     shared: Shared | null;
     /** Latest price of the first series, shown in the "will be remembered" stamp. */
     price: number;
+    /** Latest price of every series, for an A vs B chart: the stamp then names each one. */
+    prices?: { label: string; price: number }[];
     busy: boolean;
     error?: string | null;
     signedIn: boolean;
@@ -55,6 +57,10 @@ export default function ShareSheet({ shared, price, busy, error, signedIn, onCre
         say(key, msg);
     };
     const now = shared?.at ?? at ?? Date.now() / 1000;
+    // "Shared at $x", or for several series "Shared at BONK $x · WIF $y"; the first price may be the server-locked one
+    const stamp = (first: number) => prices.length > 1
+        ? prices.map((p, i) => <span key={p.label}>{i > 0 && ' · '}<span style={{ color: 'var(--text-tertiary)' }}>{p.label} </span>{fmtPrice(i === 0 ? first : p.price)}</span>)
+        : fmtPrice(first);
 
     if (!shared) {
         return (
@@ -77,7 +83,7 @@ export default function ShareSheet({ shared, price, busy, error, signedIn, onCre
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-secondary)', font: '400 14px/20px var(--font-sans)' }}>
                             <MapPin size={15} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
                             <span>
-                                Shared at <strong style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{fmtPrice(price)}</strong>
+                                Shared at <strong style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{stamp(price)}</strong>
                                 <span className="ui-mono" style={{ color: 'var(--text-tertiary)' }}> · {fmtDay(now)} · locked on server</span>
                             </span>
                         </div>
@@ -100,7 +106,7 @@ export default function ShareSheet({ shared, price, busy, error, signedIn, onCre
                     {shared.remembered && shared.anchor_price !== null ? (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                             <span style={{ font: '400 26px/34px var(--font-sans)', letterSpacing: -0.4 }}>
-                                Shared at {fmtPrice(shared.anchor_price)}
+                                Shared at {stamp(shared.anchor_price)}
                             </span>
                             <span className="ui-mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--text-tertiary)', flexWrap: 'wrap' }}>
                                 <MapPin size={13} />{title} · {fmtDay(now)} · <Lock size={12} />Locked on server

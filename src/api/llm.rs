@@ -217,11 +217,11 @@ mod tests {
         let schema = schema();
         let allowed = schema["properties"]["variant"]["enum"].as_array().expect("enum");
         assert_eq!(allowed.len(), Variant::ALL.len() + 1, "all variants plus null");
-        assert!(allowed.contains(&json!("bubble")) && allowed.contains(&Value::Null));
+        assert!(allowed.contains(&json!("report")) && allowed.contains(&Value::Null));
         let prompt = system_prompt("2026-12-07".parse().expect("date"));
-        assert!(prompt.contains("heat, hairline, report, paper") && prompt.contains("block, split"));
-        let s: LlmSpec = serde_json::from_str(r#"{"tokens":["BONK"],"variant":"split"}"#).expect("spec");
-        assert_eq!(s.variant, Some(Variant::Split));
+        assert!(prompt.contains("one of heat, hairline, report,"));
+        let s: LlmSpec = serde_json::from_str(r#"{"tokens":["BONK"],"variant":"report"}"#).expect("spec");
+        assert_eq!(s.variant, Some(Variant::Report));
     }
 
     #[test]

@@ -3,6 +3,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Check, RotateCw } from 'lucide-react';
 import { Button } from '@/components/ui/core';
+import { BUILDER_W, RATIO } from '@/lib/charts/layout';
 
 // The API is one request, so the steps advance on a timer until the answer lands; the last one waits for it
 const AT = [450, 1300, 2600];
@@ -10,15 +11,11 @@ const FINISH_STEP_MS = 90; // once the answer is in, the remaining steps tick th
 
 function Pulse() { return <span style={{ width: 8, height: 8, borderRadius: 99, background: 'var(--accent-secondary)', animation: 'pl-pulse 1.2s ease-in-out infinite' }} />; }
 
-/** Same outer height as the arriving chart card (plot 430), so a chart, an error or a suggestion lands without a layout jump. */
-export const CARD_EXTRA = 200;
-
 /**
  * The chart card while the first answer is on its way: step strip over a shimmering ghost line.
  * `tokens` are guessed from the sentence while waiting and `found` are the names the API resolved; `done` ticks the rest of the steps.
  */
-export function ChartSkeleton({ plotHeight = 430, loading = true, done = false, complete = false, tokens = [], found = [], children }: {
-    plotHeight?: number;
+export function ChartSkeleton({ loading = true, done = false, complete = false, tokens = [], found = [], children }: {
     loading?: boolean;
     done?: boolean;
     /** Render with every step already finished (the fading overlay when the chart arrives). */
@@ -40,10 +37,10 @@ export function ChartSkeleton({ plotHeight = 430, loading = true, done = false, 
         if (!done || complete) return;
         const t = setInterval(() => setStep(n => { if (n >= 4) { clearInterval(t); return n; } return n + 1; }), FINISH_STEP_MS);
         return () => clearInterval(t);
-    }, [done]);
+    }, [done]); // eslint-disable-line react-hooks/exhaustive-deps
     const names = found.length ? found : tokens;
     const STEPS = ['Reading sentence', found.length ? `Found ${names.join(', ')}` : names.length ? `Finding ${names.join(', ')}` : 'Finding tokens', 'Fetching prices', 'Drawing'];
-    const W = 1000, H = plotHeight, ys = [0.1, 0.32, 0.55, 0.78, 0.96].map(f => f * (H - 28));
+    const W = 1000, H = 430, ys = [0.1, 0.32, 0.55, 0.78, 0.96].map(f => f * (H - 28));
     const ghost = Array.from({ length: 41 }, (_, i) => `${i ? 'L' : 'M'}${(16 + (i / 40) * (W - 90)).toFixed(1)} ${(H * 0.62 - i * (H * 0.0085) + Math.sin(i * 1.7) * 16 + Math.sin(i * 0.6) * 24).toFixed(1)}`).join('');
     const dot = (state: 'done' | 'now' | 'todo') => (
         <span style={{ width: 20, height: 20, borderRadius: 9999, boxSizing: 'border-box', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: state === 'done' ? 'var(--accent-fill)' : 'transparent', border: state === 'done' ? 0 : `1.5px solid ${state === 'now' ? 'var(--accent-secondary)' : 'var(--border-hairline)'}` }}>
@@ -51,7 +48,7 @@ export function ChartSkeleton({ plotHeight = 430, loading = true, done = false, 
         </span>
     );
     return (
-        <div className="pl-card" style={{ position: 'relative', background: 'var(--surface-1)', border: '1px solid var(--border-hairline)', borderRadius: 16, padding: '20px 24px 16px', display: 'flex', flexDirection: 'column', gap: 16, boxSizing: 'border-box', minHeight: plotHeight + CARD_EXTRA }} aria-busy={loading} aria-label="Drawing your chart">
+        <div className="pl-card" style={{ position: 'relative', background: 'var(--surface-1)', border: '1px solid var(--border-hairline)', borderRadius: 16, padding: '20px 24px 16px', display: 'flex', flexDirection: 'column', gap: 16, boxSizing: 'border-box', aspectRatio: RATIO['16:9'], maxWidth: BUILDER_W, marginInline: 'auto' }} aria-busy={loading} aria-label="Drawing your chart">
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, height: 28, font: '500 14px/20px var(--font-sans)', flexWrap: 'wrap' }}>
                     {STEPS.map((label, i) => {
@@ -67,8 +64,8 @@ export function ChartSkeleton({ plotHeight = 430, loading = true, done = false, 
                 </div>
                 <div style={{ height: 2, borderRadius: 9999, background: 'var(--surface-2)', overflow: 'hidden' }}><div style={{ width: `${(Math.max(0, Math.min(step + 1, 4)) / STEPS.length) * 100}%`, height: '100%', background: 'var(--accent-secondary)', transition: 'width 600ms ease-out' }} /></div>
             </div>
-            <div style={{ position: 'relative', height: plotHeight }}>
-                <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} preserveAspectRatio="none" style={{ position: 'absolute', inset: 0 }} aria-hidden="true">
+            <div style={{ position: 'relative', flex: 1, minHeight: 0 }}>
+                <svg viewBox={`0 0 ${W} ${H}`} width="100%" height="100%" preserveAspectRatio="none" style={{ position: 'absolute', inset: 0 }} aria-hidden="true">
                     <defs>
                         <linearGradient id={`shim${id}`} gradientUnits="userSpaceOnUse" x1={-300} y1={0} x2={0} y2={0}>
                             <stop offset="0" stopColor="#AEB8FE" stopOpacity="0" /><stop offset=".5" stopColor="#AEB8FE" stopOpacity=".9" /><stop offset="1" stopColor="#AEB8FE" stopOpacity="0" />

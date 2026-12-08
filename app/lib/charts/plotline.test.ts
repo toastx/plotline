@@ -1,6 +1,6 @@
 // Run with `npm test`.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test } from 'vitest';
 import { buildModel } from './model.ts';
 import { geometry, hoverAt, overlays, rangeFrom, resolveSeriesColors, resolveSeriesStyles, timeAt, tooltipPos, visibleRanges, windowLines } from './plotline.ts';
 

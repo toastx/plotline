@@ -210,6 +210,8 @@ pub async fn spec_from_prompt(
             ..Theme::default()
         },
         prompt: Some(prompt.to_owned()),
+        aside: None,
+        aspect: Default::default(),
     };
     Ok((spec, warnings))
 }

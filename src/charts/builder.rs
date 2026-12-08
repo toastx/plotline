@@ -208,6 +208,8 @@ mod tests {
             wallet: None,
             theme: Theme::default(),
             prompt: None,
+            aside: None,
+            aspect: Default::default(),
         };
         let f = vec![Fetched {
             candles: candles(),

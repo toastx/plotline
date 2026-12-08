@@ -1,26 +1,7 @@
-// Everything the three SVG renderers and the canvas chart share: colour + number + time formatting,
+// Everything the canvas chart and the static SVG renderer share: number + time formatting,
 // and `buildModel`, which turns (ChartSpec, ChartData) into time-placed, theme-independent geometry inputs.
-// Only type imports from the generated contract, so this file also runs untransformed under `node --test`.
-import type { AnchorKind, ChartData, ChartSpec, Resolution } from '@plotline/types';
-
-// ---------- colour helpers ----------
-const rgb = (x: string) => { x = x.replace('#', ''); return [0, 2, 4].map(i => parseInt(x.slice(i, i + 2), 16)); };
-const hex = (a: number[]) => '#' + a.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('').toUpperCase();
-const lum = (x: string) => rgb(x).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
-const contrast = (a: string, b: string) => { const l1 = lum(a), l2 = lum(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
-export const mix = (a: string, b: string, t: number) => { const A = rgb(a), B = rgb(b); return hex(A.map((v, i) => v + (B[i] - v) * t)); };
-// Nudge a colour toward white/black until it meets the contrast target against the background
-const lift = (c: string, bg: string, t: number, dark?: boolean) => { let x = c, i = 0; while (contrast(x, bg) < t && i < 40) { x = mix(x, dark ? '#FFFFFF' : '#000000', 0.05); i++; } return x; };
-export const accOf = (a: string, bg: string, dark?: boolean) => ({ line: lift(a, bg, dark ? 4.5 : 3, dark) });
-export const onColor = (c: string) => contrast('#FFFFFF', c) >= contrast('#0B0B0C', c) ? '#FFFFFF' : '#0B0B0C';
-
-export const paletteOf = (dark?: boolean) => dark
-    ? { bg: '#0B0B0C', border: '#1F2023', text: '#F4F4F5', muted: '#8A8B91', dim: '#6E6F75', grid: '#1C1D21', surface: '#141517', surface2: '#26272B', pos: '#4ADE80', neg: '#F87171', amber: '#FBBF24', teal: '#2DD4BF', violet: '#A78BFA' }
-    : { bg: '#FFFFFF', border: '#E6E6E9', text: '#0B0B0C', muted: '#5F6066', dim: '#8A8B91', grid: '#EFEFF1', surface: '#F4F4F5', surface2: '#FFFFFF', pos: '#15803D', neg: '#DC2626', amber: '#B45309', teal: '#0F766E', violet: '#7C3AED' };
-export type Palette = ReturnType<typeof paletteOf>;
-
-/** Series 0 takes the spec accent, comparison series take fixed hues. */
-export const seriesColors = (th: Palette, accent: string) => [accent, th.teal, th.violet];
+// Only type imports from the generated contract, so this file also runs untransformed in the tests.
+import type { AnchorKind, ChartData, ChartSpec } from '@plotline/types';
 
 // ---------- price formatting ----------
 /** A run of text, or a subscript run (sub-cent zero count: 0.0₄101 is `['$0.0', {sub:'4'}, '101']`). */
@@ -62,14 +43,10 @@ export function fmtAxis(v: number, step: number): Part[] {
 export const fmtPct = (p: number) => { const a = Math.abs(p); return (p >= 0 ? '+' : '−') + (a >= 100 ? Math.round(a) : a.toFixed(1)) + '%'; };
 export const fmtPctTick = (t: number) => (t > 0 ? '+' : t < 0 ? '−' : '') + Math.abs(t) + '%';
 const compact = (v: number) => (v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? (v / 1e3).toFixed(1) + 'K' : v.toFixed(0));
-export const fmtCompact = (v: number) => '$' + compact(v);
-/** 24h volume in USD. Onchain series report the token's single most liquid pool, coin series CoinGecko's rolling 24h. */
-export const fmtVolume = fmtCompact;
-export const volumeLabel = (spec: ChartSpec) => (spec.series[0]?.kind === 'onchain' ? '24h vol (main pool)' : '24h vol');
 /** Signed dollar amount for PnL: compact above $1,000, otherwise the exact price format so tiny wallets stay readable. */
 export const fmtSignedUsd = (v: number): Part[] => {
     const sign = v < 0 ? '−' : '+', a = Math.abs(v);
-    return a >= 1000 ? [sign + fmtCompact(a)] : [sign, ...priceParts(a)];
+    return a >= 1000 ? [sign + '$' + compact(a)] : [sign, ...priceParts(a)];
 };
 
 export function nice(lo: number, hi: number, n: number) {
@@ -87,16 +64,6 @@ export const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep
 const D = (t: number) => new Date(t * 1000);
 const p2 = (n: number) => String(n).padStart(2, '0');
 export const fmtDay = (t: number) => `${MON[D(t).getUTCMonth()]} ${D(t).getUTCDate()}`;
-export const fmtClock = (t: number) => `${p2(D(t).getUTCHours())}:${p2(D(t).getUTCMinutes())}`;
-export const fmtStamp = (t: number) => `${fmtDay(t)}, ${fmtClock(t)} UTC`;
-export const fmtSpan = (t0: number, t1: number) => {
-    const y0 = D(t0).getUTCFullYear(), y1 = D(t1).getUTCFullYear();
-    return y0 === y1 ? `${fmtDay(t0)} – ${fmtDay(t1)}, ${y1}` : `${fmtDay(t0)}, ${y0} – ${fmtDay(t1)}, ${y1}`;
-};
-export const RES_LABEL: Record<Resolution, string> = { '15m': '15-min', hour: 'hourly', '4h': '4-hour', day: 'daily' };
-// A `called` anchor is the price remembered when the chart was shared (there is no "Call it" any more)
-export const ANCHOR_LABEL: Record<AnchorKind, string> = { called: 'Shared', published: 'Published' };
-
 const TICK_STEPS = [3600, 3 * 3600, 6 * 3600, 12 * 3600, 86400, 2 * 86400, 7 * 86400, 14 * 86400];
 /** Calendar-aligned axis ticks: fixed hour/day steps for short spans, month steps for long ones. */
 export function timeTicks(t0: number, t1: number, max: number): { t: number; label: string }[] {
@@ -215,46 +182,4 @@ export function buildModel(spec: ChartSpec, data: ChartData): Model {
     };
     cache.set(data, model);
     return model;
-}
-
-export type TradeMarker = { x: number; v: number; kind: 'buy' | 'sell'; usd: number; size: number };
-/**
- * Draw-ready wallet markers. Same-side trades closer than `gap` px merge into one marker at their mean position,
- * so a burst of fills stays readable. Size runs from 6 to 11 px (at k=1) by sqrt of the summed USD size.
- */
-export function clusterTrades(m: Model, xOf: (t: number) => number, gap: number): TradeMarker[] {
-    const out: Omit<TradeMarker, 'size'>[] = [], open: Record<'buy' | 'sell', { x0: number; n: number; at: number } | undefined> = { buy: undefined, sell: undefined };
-    for (const t of [...m.trades].sort((a, b) => a.t - b.t)) {
-        const x = xOf(t.t), c = open[t.kind];
-        if (c && x - c.x0 < gap) { const o = out[c.at]; o.v = (o.v * c.n + t.v) / (c.n + 1); o.usd += t.usd; c.n++; }
-        else { open[t.kind] = { x0: x, n: 1, at: out.length }; out.push({ x, v: t.v, kind: t.kind, usd: t.usd }); }
-    }
-    const max = Math.max(...out.map(o => o.usd), 1e-12);
-    return out.map(o => ({ ...o, size: 6 + 5 * Math.sqrt(o.usd / max) }));
-}
-
-/** Value range covering every line plus the reference lines, padded a little. */
-export function domainOf(m: Model, visible: (line: number) => [number, number], pad = 0.06, refs = true): [number, number] {
-    let lo = Infinity, hi = -Infinity;
-    m.lines.forEach((l, i) => {
-        const [a, b] = visible(i);
-        for (let j = a; j <= b; j++) { if (l.y[j] < lo) lo = l.y[j]; if (l.y[j] > hi) hi = l.y[j]; }
-    });
-    if (refs) for (const ref of [m.anchor?.v, m.avgBuy?.v]) if (ref !== undefined) { lo = Math.min(lo, ref); hi = Math.max(hi, ref); }
-    const p = (hi - lo) * pad || Math.abs(hi) * 0.01 || 1;
-    return [lo - p, hi + p];
-}
-
-// ---------- hover ----------
-export type Probe = { t: number; rows: { line: number; label: string; price: number; pct: number }[] };
-/** What a tooltip shows at time `t`: each series at its nearest candle, change measured from the anchor (one series) or the series start (several). */
-export function probe(m: Model, t: number): Probe {
-    const t0 = m.lines[0].t[nearest(m.lines[0].t, t)];
-    return {
-        t: t0,
-        rows: m.lines.map((l, i) => {
-            const price = l.c[nearest(l.t, t0)], ref = !m.pct && m.anchor ? m.anchor.price : l.base;
-            return { line: i, label: l.label, price, pct: (price / ref - 1) * 100 };
-        }),
-    };
 }

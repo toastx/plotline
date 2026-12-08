@@ -4,10 +4,11 @@
 import { ChartSpline, Download, Sparkles, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChartData, ChartSpec } from '@plotline/types';
-import { buildModel, fmtAxis, fmtDay, fmtPct, fmtSignedUsd, lowerBound, nice, partsText } from '@/lib/charts/model';
+import { buildModel, fmtAxis, fmtDay, fmtPct, fmtSignedUsd, lowerBound, nearest, nice, partsText } from '@/lib/charts/model';
 import {
     PAD, geometry, hoverAt, overlays, pctOf, rangeFrom, tooltipPos, visibleRanges, walletLine, windowLines,
 } from '@/lib/charts/plotline';
+import { ASIDE_SHARE, CARD_W, RATIO } from '@/lib/charts/layout';
 import '@/components/charts/plotline.css';
 import { kit } from './canvasKit';
 import { fitY, useCanvasView, type Frame } from './useCanvasView';
@@ -19,14 +20,11 @@ export type PlotlineChartProps = {
     wordmark?: boolean;
     /** Small pill next to the title, e.g. "Suggested". */
     tag?: string;
-    plotHeight?: number;
     /** Replaces the "since Sep 6" subtitle next to the title. */
     subtitle?: string;
     showTitle?: boolean;
     /** Click on the plot (not a drag) reports the time under the pointer, e.g. to add an annotation there. */
     onPlotClick?: (t: number) => void;
-    /** Fill the parent's height (iframe embed): the plot takes whatever the header and footer leave. */
-    fill?: boolean;
     /** Static hover (unix seconds), shown until the pointer moves over the plot. */
     hoverT?: number;
     /** Text for the hint pill next to the hover point, e.g. "Hover to inspect". */
@@ -35,6 +33,8 @@ export type PlotlineChartProps = {
     animateIn?: boolean;
     /** Range segmented control (zooms the loaded data) + download button. Default true. */
     showToolbar?: boolean;
+    /** A click on an annotation pill reports the note it shows. */
+    onNoteClick?: (note: Note) => void;
     /** Chart id: enables the download button (the PNG card from /api/render). */
     chartId?: string;
     showReadouts?: boolean;
@@ -42,15 +42,19 @@ export type PlotlineChartProps = {
     /** No background and no border, to sit on any page. */
     transparent?: boolean;
     borderless?: boolean;
+    /** Width cap of the card (default `CARD_W`). */
+    maxWidth?: number;
 };
 
+/** An annotation as the chart knows it: its text and the candle time it sits on. */
+export type Note = { label: string; t: number };
 const ARRIVE_MS = 900;
 const Y_EASE = 14;
 const mix = (c: string, pct: number) => `color-mix(in srgb, ${c} ${pct}%, transparent)`;
 
 export default function MultiLayerCanvas({
-    spec, data, wordmark = false, tag, plotHeight = 360, subtitle: subtitleProp, showTitle = true, onPlotClick, fill = false, hoverT, hoverHint, animateIn = false,
-    showToolbar = true, chartId, showReadouts = true, showFooter = true, transparent = false, borderless = false,
+    spec, data, wordmark = false, tag, subtitle: subtitleProp, showTitle = true, onPlotClick, onNoteClick, hoverT, hoverHint, animateIn = false,
+    showToolbar = true, chartId, showReadouts = true, showFooter = true, transparent = false, borderless = false, maxWidth = CARD_W,
 }: PlotlineChartProps) {
     const m = useMemo(() => buildModel(spec, data), [spec, data]);
     const ranges = useMemo(() => visibleRanges(m), [m]);
@@ -67,9 +71,14 @@ export default function MultiLayerCanvas({
     const subtitle = subtitleProp ?? (spec.range.to ? `${fmtDay(from)} – ${fmtDay(to)}` : `since ${fmtDay(from)}`);
 
     const yRange = useRef({ min: 0, max: 1, ready: false });
+    const pills = useRef<{ x: number; y: number; w: number; note: Note }[]>([]);   // where this frame's annotation pills are, for clicks
     const born = useRef(-Infinity);
     const { plotRef, canvasRef, bind, zoomed, kick, fit } = useCanvasView({
-        m, u0, plotX: W => [PAD.l, W - PAD.r], plotY: H => [PAD.t, H - PAD.b, H - PAD.b], onClick: onPlotClick,
+        m, u0, plotX: W => [PAD.l, W - PAD.r], plotY: H => [PAD.t, H - PAD.b, H - PAD.b],
+        onClick: onPlotClick || onNoteClick ? (t, x, y) => {
+            const hit = pills.current.find(p => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + 24);
+            if (hit && onNoteClick) onNoteClick(hit.note); else onPlotClick?.(t);
+        } : undefined,
         draw: f => draw(f),
     });
 
@@ -113,7 +122,19 @@ export default function MultiLayerCanvas({
         const manual = yAdj.s !== 1 || yAdj.d !== 0;   // the user scaled or scrolled y: it overrides the auto range
         const g = geometry(vis, a, b, W, H, [y.min, y.max], activeIdx, manual ? fitY(y.min, y.max, yAdj) : undefined);
         const lastT = lines[0].t[lines[0].t.length - 1];
-        const o = overlays({ ...m, anchor: m.anchor && inView(m.anchor.t) ? m.anchor : undefined, events: m.events.filter(e => inView(e.t)), trades: m.trades.filter(e => inView(e.t)) }, lines, g);
+        const pillFont = `500 12px ${css('--font-sans')}`;
+        const o = overlays({ ...m, anchor: m.anchor && inView(m.anchor.t) ? m.anchor : undefined, events: [], trades: m.trades.filter(e => inView(e.t)) }, lines, g);
+        // Annotation pills, each its own, stacked in rows (top to bottom) where they would overlap; the anchor's pill holds the first spot of the top row
+        const taken: number[][][] = [];
+        if (o.anchor) { const aw = width(o.anchor.label, pillFont) + 20, al = o.anchor.flip ? o.anchor.labelX - aw : o.anchor.labelX; taken[0] = [[al, al + aw]]; }
+        const l0 = lines[0], notes = m.events.filter(e => inView(e.t) && e.t >= l0.t[0]).map(e => {
+            const w = width(e.label, pillFont) + 32, ex = g.x(e.t), left = Math.min(Math.max(ex - w / 2, g.l), g.r - w);
+            let row = 0;
+            while (taken[row]?.some(([l, r]) => left < r + 6 && left + w > l - 6)) row++;
+            (taken[row] ??= []).push([left, left + w]);
+            return { e, ex, ey: g.y(l0.pct[nearest(l0.t, e.t)]), left, w, y: 4 + row * 28 };
+        }).filter(n => n.y <= 4 + 3 * 28);   // four rows at most
+        pills.current = [];
 
         const ht = dragging ? null : ptr !== null ? at(ptr) : hoverT !== undefined ? Math.min(Math.max(hoverT, a), b) : null;
         const h = ht === null ? null : hoverAt(lines, g, ht, activeIdx);
@@ -163,7 +184,7 @@ export default function MultiLayerCanvas({
             ctx.fillStyle = shade; ctx.fill(new Path2D(g.areaPath));
         }
         if (o.anchor) seg(o.anchor.x, g.top, o.anchor.x, g.bottom, '#FF8600', [4, 4], 1, 1.5);
-        o.events.forEach(e => seg(e.x, 28, e.x, e.y, dim, [1, 3], 0.6));
+        notes.forEach(n => seg(n.ex, n.y + 24, n.ex, n.ey, dim, [1, 3], 0.6));
         if (o.avg) seg(g.l, o.avg.y, g.r, o.avg.y, pos, [6, 4], 0.8);
         const heatStroke = ctx.createLinearGradient(0, g.top, 0, g.bottom);
         heatStroke.addColorStop(0, pos); heatStroke.addColorStop(off, pos); heatStroke.addColorStop(off, '#FF8600'); heatStroke.addColorStop(1, neg);
@@ -195,13 +216,11 @@ export default function MultiLayerCanvas({
 
         yTicks.forEach(y => text(y.label, 0, y.top, `400 12px ${mono}`, dim));
         g.xTicks.forEach(x => text(x.label, x.left, H - 8, `400 12px ${mono}`, dim, 'center'));
-        const pillFont = `500 12px ${sans}`;
-        o.events.forEach(e => {
-            if (!e.pill) return;
-            const pw = width(e.pill.text, pillFont) + 32, x = e.pill.cx - pw / 2;
-            box(x, 4, pw, 24, 12, surf, hair);
-            dot(x + 13, 16, 3, '#AEB8FE');
-            text(e.pill.text, x + 22, 16, pillFont, ink);
+        notes.forEach(n => {
+            pills.current.push({ x: n.left, y: n.y, w: n.w, note: { label: n.e.label, t: n.e.t } });
+            box(n.left, n.y, n.w, 24, 12, surf, hair);
+            dot(n.left + 13, n.y + 12, 3, '#AEB8FE');
+            text(n.e.label, n.left + 22, n.y + 12, pillFont, ink);
         });
         if (o.anchor) {
             const pw = width(o.anchor.label, pillFont) + 20, x = o.anchor.flip ? o.anchor.labelX - pw : o.anchor.labelX;
@@ -246,7 +265,8 @@ export default function MultiLayerCanvas({
     };
 
     return (
-        <div className={`pl pl-card${transparent ? ' pl-card--clear' : ''}${borderless ? ' pl-card--borderless' : ''}${fill ? ' pl-card--fill' : ''}`} data-theme={spec.theme.mode}>
+        <div className={`pl pl-card${transparent ? ' pl-card--clear' : ''}${borderless ? ' pl-card--borderless' : ''}`} data-theme={spec.theme.mode}
+            style={{ aspectRatio: RATIO[spec.aspect], maxWidth, marginInline: 'auto' }}>
             <div className="pl-row">
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, minWidth: 0 }}>
                     {showTitle && <span className="pl-title">{spec.title}</span>}
@@ -300,9 +320,11 @@ export default function MultiLayerCanvas({
                 )}
             </div>}
 
-            <div ref={plotRef} className="pl-plot" style={fill ? { flex: 1, minHeight: 160 } : { height: plotHeight }}>
-                <canvas ref={canvasRef} aria-hidden className="absolute inset-0 size-full cursor-crosshair touch-none" 
-                    {...bind} />
+            <div className="pl-body">
+                <div ref={plotRef} className="pl-plot">
+                    <canvas ref={canvasRef} aria-hidden className="absolute inset-0 size-full cursor-crosshair touch-none" {...bind} />
+                </div>
+                {spec.aside && <p className="pl-aside" style={{ flexBasis: `${ASIDE_SHARE * 100}%` }}>{spec.aside}</p>}
             </div>
 
             {showFooter && <div className="pl-footer">

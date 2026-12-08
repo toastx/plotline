@@ -1,7 +1,7 @@
 // Run with `npm test` (Node's built-in runner; no extra dependencies).
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { buildModel, clusterTrades, fmtPrice, fmtSignedUsd, nearest, partsText, priceParts, timeTicks } from './model.ts';
+import { test } from 'vitest';
+import { buildModel, fmtPrice, fmtSignedUsd, nearest, partsText, priceParts, timeTicks } from './model.ts';
 
 const day = 86400, t0 = Date.UTC(2026, 8, 1) / 1000;
 const candles = (n: number, f: (i: number) => number) => Array.from({ length: n }, (_, i) => [t0 + i * day, f(i), f(i), f(i), f(i), 1] as [number, number, number, number, number, number]);
@@ -47,8 +47,6 @@ test('events and trades snap to candles, out-of-range ones are dropped, same-can
     assert.equal(m.trades.length, 2);                // 2 buys -> 1 marker, 1 sell -> 1 marker
     assert.equal(m.trades.find(t => t.kind === 'buy')?.usd, 2); // summed size
     assert.deepEqual([m.wallet?.buys, m.wallet?.sells], [2, 1]);
-    // 1px per candle: the buy and the sell are far apart as separate sides, never merged across sides
-    assert.equal(clusterTrades(m, t => (t - t0) / day, 10).length, 2);
     assert.equal(m.anchor?.v, (3 / 1 - 1) * 100);    // anchor in chart space (% since the series start)
 });
 
@@ -56,19 +54,4 @@ test('signed USD keeps tiny wallets readable', () => {
     assert.equal(partsText(fmtSignedUsd(-0.0077)), '−$0.00770');
     assert.equal(partsText(fmtSignedUsd(12.5)), '+$12.50');
     assert.equal(partsText(fmtSignedUsd(-2500)), '−$2.5K');
-});
-
-test('bursts of same-side trades merge into one sized marker', () => {
-    const data = {
-        resolution: 'hour', generated_at: 0, stats: { last: 1, change_pct: 0, since_anchor_pct: null, volume_24h: 0 },
-        series: [{ label: 'A', address: 'A', candles: candles(48, i => 1 + i) }], events: [],
-        wallet: { avg_buy_usd: 0, realized_pnl_usd: 0, unrealized_pnl_usd: 0, trades: [
-            ...Array.from({ length: 6 }, (_, i) => ({ t: t0 + (10 + i) * day, kind: 'buy', price_usd: 1, amount: 1, usd: 2, tx: 'x' })),
-            { t: t0 + 40 * day, kind: 'buy', price_usd: 1, amount: 1, usd: 1, tx: 'y' },
-        ] },
-    } as never;
-    const marks = clusterTrades(buildModel(spec, data), t => (t - t0) / day, 10);
-    assert.equal(marks.length, 2);                       // days 10..15 within 10px of each other, day 40 apart
-    assert.equal(marks[0].usd, 12);
-    assert.ok(marks[0].size > marks[1].size && marks[0].size <= 11 && marks[1].size >= 6);
 });
