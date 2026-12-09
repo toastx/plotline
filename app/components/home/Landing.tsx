@@ -1,66 +1,65 @@
 "use client";
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
+import { ArrowRight } from 'lucide-react';
 import type { FlipFrom } from '@/components/builder/Builder';
-import ShareSheet, { type Shared } from '@/components/builder/ShareSheet';
-import { ArrowRight, FileText, TrendingUp } from 'lucide-react';
-import { Button, Card } from '@/components/ui/core';
-import { LineChart, walk } from '@/components/ui/LineChart';
-import { PromptInput } from '@/components/ui/forms';
 import SiteHeader from '@/components/site/SiteHeader';
+import { Badge } from '@/components/ui/core';
+import { PromptInput } from '@/components/ui/forms';
 import { useAccount } from '@/lib/account';
-import HeroBackground from './HeroBackground';
+import { DemoChart, type DatasetKey } from './DemoChart';
+import DotField, { CLOSE_FIELD, HERO_FIELD } from './DotField';
+import { clamp01, prefersReducedMotion, useReveal, useScrollFrame, useSmoothWheel } from './fx';
+import { Assets, Embeds, Gallery, Platforms, Receipts } from './sections';
+import './landing.css';
 
-// Each must chart cleanly in the live app
-const GHOSTS = [
-    'BONK vs WIF since October',
-    'SOL vs ETH over the last 6 months',
-    'Gold (PAXG) vs BTC over the last 2 years',
+type Demo = { text: string; dataset: DatasetKey; shared?: string; url: string };
+const DEMOS: readonly Demo[] = [
+    { text: 'BONK vs WIF since Oct 3, mark the Coinbase listing', dataset: 'bonk-wif', url: 'plotline.app/c/bonk-vs-wif' },
+    { text: 'POPCAT last 90 days, mark where I called it', dataset: 'popcat', shared: 'Called · Sep 9', url: 'plotline.app/c/popcat-call' },
+    { text: 'BONK vs SOL, last 3 months', dataset: 'bonk-sol', url: 'plotline.app/c/bonk-vs-sol' },
 ];
-const TICKERS = ['BONK', 'WIF', 'SOL', 'ETH', 'PAXG', 'BTC'];
-const MUTED = '#4B4284';
+const TICKERS = ['BONK', 'WIF', 'SOL', 'JUP', 'JTO', 'POPCAT'];
 
-const AUDIENCES = [
-    { icon: FileText, title: 'Writers & analysts', line: 'Drop sharp, up-to-date charts into your newsletter or research piece without fighting CSS or pasting blurry PNGs.' },
-    { icon: TrendingUp, title: 'Traders & commentators', line: 'Post your thesis on X or Discord with a verifiable timestamp. The chart updates itself and proves your point over time.' },
+const FOOTER_LINKS: ReadonlyArray<readonly [title: string, links: ReadonlyArray<readonly [label: string, href: string]>]> = [
+    ['Product', [['Make a chart', '#top'], ['Assets', '#assets'], ['Receipts', '#receipts'], ['Embeds', '#export'], ['Styles', '#gallery']]],
+    ['Resources', [['Docs', '#'], ['Embed API', '#'], ['Changelog', '#'], ['Status', '#']]],
+    ['Community', [['X', '#'], ['Discord', '#'], ['Telegram', '#'], ['Contact', '#']]],
 ];
 
-// A static example for the sections' visuals
-const EXAMPLE = {
-    sentence: 'BONK vs WIF since October',
-    series: [{ name: 'BONK', values: walk(7, 60, 227, 30), color: '#758BFD' }, { name: 'WIF', values: walk(12, 60, 38, 24), color: '#FF8600' }],
-};
-const SHARED_AT = Date.UTC(2026, 11, 5) / 1000;
-const SHARED_EXAMPLE: Shared = { id: 'example', url: 'https://plotline.app/c/example', anchor_price: 0.0000214, title: 'BONK vs WIF', remembered: true };
+/** Staggers the page-load entrance: `i` is the element's place in the sequence. */
+const intro = (i: number, style?: CSSProperties) => ({ 'data-intro': '', style: { '--i': i, ...style } as CSSProperties });
 
-const h2 = { margin: 0, font: '400 var(--display-2-size)/var(--display-2-lh) var(--font-sans)', letterSpacing: 'var(--display-2-track)' } as const;
-const sub = { margin: 0, font: '400 20px/30px var(--font-sans)', color: MUTED } as const;
-
-function SectionHead({ title, line }: { title: string; line: string }) {
-    return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 900 }}>
-            <h2 style={h2}>{title}</h2>
-            <p style={sub}>{line}</p>
-        </div>
-    );
-}
-
-const badge = { position: 'absolute', display: 'flex', alignItems: 'center', gap: 6, pointerEvents: 'none', borderRadius: 9999, color: '#3C315B' } as const;
-const stamp = { ...badge, position: 'static', height: 32, padding: '0 14px', background: '#FFFFFF', border: '1px solid rgba(39,24,126,.12)' } as const;
-const tile = { boxSizing: 'border-box', borderRadius: 24, padding: 24, display: 'flex', flexDirection: 'column', gap: 12, background: '#FFFFFF', color: '#27187E', border: '1px solid rgba(39,24,126,.12)' } as const;
-
-/** A static example chart in the Heat look, for the section visuals. */
-function ExampleChart({ width = 460 }: { width?: number }) {
-    return (
-        <div style={{ ...tile, width: '100%', maxWidth: width + 48 }}>
-            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 }}>
-                <span style={{ font: '500 14px/20px var(--font-sans)' }}>BONK vs WIF</span>
-                <span style={{ font: '400 36px/1 var(--font-sans)', letterSpacing: -1 }}>+227%</span>
-            </div>
-            <LineChart series={EXAMPLE.series} variant="heat" width={width} height={180} />
-            <div style={{ display: 'flex', justifyContent: 'space-between', font: '400 12px/16px var(--font-mono)', opacity: 0.8 }}><span>Heat</span><span>Data by CoinGecko</span></div>
-        </div>
-    );
+/**
+ * Types each demo sentence into the prompt, shows its chart once the sentence is complete, erases it and moves on.
+ * With reduced motion, or once `active` is false, the first sentence just sits there.
+ */
+function useTypingDemo(active: boolean) {
+    const [s, setS] = useState({ demo: 0, len: 0, erasing: false, shown: 0 });
+    useEffect(() => {
+        if (!active) return;
+        if (prefersReducedMotion()) {
+            const all = DEMOS[0].text.length;
+            setS(p => (p.len === all ? p : { ...p, len: all }));
+            return;
+        }
+        const full = DEMOS[s.demo].text.length;
+        let next: (() => void) | undefined, wait = 0;
+        if (s.erasing) {
+            wait = s.len ? 16 : 350;
+            next = () => setS(p => (p.len ? { ...p, len: Math.max(0, p.len - 3) } : { ...p, demo: (p.demo + 1) % DEMOS.length, erasing: false }));
+        } else if (s.len < full) {
+            wait = s.len ? 32 + Math.random() * 48 : 900;
+            next = () => setS(p => ({ ...p, len: p.len + 1 }));
+        } else {
+            wait = 5200;
+            next = () => setS(p => ({ ...p, erasing: true }));
+            if (s.shown !== s.demo) setS(p => ({ ...p, shown: p.demo }));
+        }
+        const t = setTimeout(next, wait);
+        return () => clearTimeout(t);
+    }, [active, s]);
+    return { text: DEMOS[s.demo].text.slice(0, s.len), shown: DEMOS[s.shown] };
 }
 
 /** The marketing home. Submitting a sentence hands it to the builder. */
@@ -74,108 +73,140 @@ export default function Landing({ onSubmit, leaving = false, entering = false, f
     frozenTop?: number;
 }) {
     const account = useAccount();
-    const [ghost, setGhost] = useState(0);
-    const [hero, setHero] = useState('');
-    const [roomy, setRoomy] = useState(false);
-    const heroBox = useRef<HTMLDivElement>(null);
+    const root = useRef<HTMLDivElement>(null);
+    const promptForm = useRef<HTMLFormElement>(null);
+    const card = useRef<HTMLDivElement>(null);
+    const chart = useRef<HTMLDivElement>(null);
+    const word = useRef<HTMLDivElement>(null);
+    const [mine, setMine] = useState<string | null>(null); // what the visitor typed; null while the demo types for them
+    const demo = useTypingDemo(mine === null);
+    const live = !leaving;
 
+    useReveal(root);
+    useSmoothWheel(live);
+    useScrollFrame(() => {
+        if (prefersReducedMotion()) return;
+        if (card.current) {
+            const p = clamp01((innerHeight - card.current.getBoundingClientRect().top) / (innerHeight * 0.75));
+            card.current.style.transform = `rotateX(${((1 - p) * 16).toFixed(2)}deg) scale(${(0.94 + 0.06 * p).toFixed(4)})`;
+        }
+        if (word.current) {
+            const r = word.current.parentElement?.getBoundingClientRect();
+            const e = 1 - (1 - clamp01(r ? (innerHeight - r.top) / r.height : 1)) ** 3;
+            word.current.style.transform = `translateY(${((1 - e) * 55).toFixed(1)}%)`;
+            word.current.style.opacity = (0.35 + 0.65 * e).toFixed(3);
+        }
+    }, live);
+
+    // Each new demo chart wipes in from the left
+    const first = useRef(true);
     useEffect(() => {
-        const t = setInterval(() => setGhost(g => (g + 1) % GHOSTS.length), 3600);
-        const size = () => setRoomy(window.innerWidth >= 1100 && window.innerHeight >= 720);
-        size();
-        window.addEventListener('resize', size);
-        return () => { clearInterval(t); window.removeEventListener('resize', size); };
-    }, []);
-    const heroInput = () => heroBox.current?.querySelector('input');
+        if (first.current) { first.current = false; return; }
+        if (!prefersReducedMotion()) chart.current?.animate([{ clipPath: 'inset(0 100% 0 0)', opacity: 0.4 }, { clipPath: 'inset(0 0% 0 0)', opacity: 1 }], { duration: 1300, easing: 'cubic-bezier(0.2,0,0,1)' });
+    }, [demo.shown]);
+
     const submit = (v: string) => {
-        const r = heroBox.current?.querySelector('form')?.getBoundingClientRect();
+        const r = promptForm.current?.getBoundingClientRect();
         onSubmit(v, r ? { left: r.left, top: r.top, width: r.width, height: r.height } : { left: 0, top: 0, width: 720, height: 56 });
     };
     // Back to the hero input: scroll up and focus it
-    const startCharting = () => {
-        const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        window.scrollTo({ top: 0, behavior: calm ? 'auto' : 'smooth' });
-        heroInput()?.focus({ preventScroll: true });
+    const startCharting = (e: ReactMouseEvent) => {
+        e.preventDefault();
+        scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+        promptForm.current?.querySelector('input')?.focus({ preventScroll: true });
     };
 
     return (
-        <div className="lnd" data-leaving={leaving ? true : undefined} data-entering={entering ? true : undefined}
-            style={{ background: '#FFFFFF', color: 'var(--text-primary)', minHeight: '100vh', ...(leaving ? { position: 'fixed', left: 0, right: 0, top: -frozenTop, zIndex: 20 } : null) }}>
-            <section style={{ position: 'relative', minHeight: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--bg-tint)' }}>
-                <div className="lnd-bg"><HeroBackground variant="ribbons" /></div>
-                {roomy && (
-                    <>
-                        <div style={{ ...badge, left: '4%', top: 'max(14%, 104px)', height: 32, padding: '0 14px', background: '#FFFFFF', border: '1px solid rgba(39,24,126,.12)', font: '500 13px/16px var(--font-sans)', color: 'var(--positive)' }}><TrendingUp size={14} />+227% since shared</div>
-                        <div style={{ ...badge, right: '7%', bottom: '9%', height: 32, padding: '0 14px', background: '#FFFFFF', border: '1px solid rgba(39,24,126,.12)', font: '400 12px/16px var(--font-mono)' }}>Shared at $0.0000214</div>
-                        <div style={{ ...badge, left: '8%', bottom: '7%', height: 26, padding: '0 10px', background: '#E2DFFE', font: '500 12px/16px var(--font-sans)', opacity: 0.75 }}><FileText size={12} />Published · Nov 14</div>
-                    </>
-                )}
-                <SiteHeader account={account} padX={80} maxWidth={1520} />
-                <div style={{ position: 'relative', zIndex: 2, flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 40, padding: '0 24px 96px' }}>
-                    <div className="lnd-fade" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 24 }}>
-                        <h1 style={{ margin: 0, maxWidth: 1080, textAlign: 'center', font: '400 var(--display-1-size)/var(--display-1-lh) var(--font-sans)', letterSpacing: 'var(--display-1-track)', textWrap: 'balance' }}>Type what you want to show. Get a live chart.</h1>
-                        <p style={{ ...sub, maxWidth: 720, textAlign: 'center', textWrap: 'balance' }}>Turn a plain sentence into a shareable chart for any crypto token, from majors to memecoins, plus tokenized gold, stocks, ETFs and FX. Free to use, no account required.</p>
+        <div ref={root} id="top" className="lnd h3" data-leaving={leaving || undefined} data-entering={entering || undefined}
+            style={leaving ? { position: 'fixed', left: 0, right: 0, top: -frozenTop, zIndex: 20 } : undefined}>
+            <section className="h3-hero">
+                <DotField field={HERO_FIELD} className="h3-field" />
+                <SiteHeader account={account} center={(
+                    <nav className="h3-nav">
+                        <a href="#assets">Assets</a>
+                        <a href="#receipts">Receipts</a>
+                        <a href="#gallery">Styles</a>
+                    </nav>
+                )} />
+                <div className="h3-hero-body">
+                    <div className="lnd-fade h3-stack" style={{ alignItems: 'center', gap: 0 }}>
+                        <a {...intro(1)} href="#assets" className="h3-chip">
+                            Now charting stocks, ETFs, commodities and forex
+                            <span><ArrowRight size={12} /></span>
+                        </a>
+                        <h1 className="h3-h1">
+                            <span {...intro(2)}>One sentence.</span>
+                            <span {...intro(3)}>Charts worth sharing.</span>
+                        </h1>
+                        <p {...intro(4)} className="h3-sub">Chart crypto, tokenised stocks, ETFs, commodities and forex.</p>
                     </div>
-                    <div ref={heroBox} style={{ width: 'min(640px, 100%)', zoom: 1.25, visibility: leaving ? 'hidden' : undefined }}>
-                        <PromptInput value={hero} onChange={setHero} onSubmit={submit} tickers={TICKERS} placeholder={GHOSTS[ghost]} />
+                    <div {...intro(5, { visibility: leaving ? 'hidden' : undefined })} className="h3-prompt">
+                        <PromptInput formRef={promptForm} value={mine ?? demo.text} onChange={setMine} onSubmit={submit} tickers={TICKERS} placeholder="Describe a chart" />
                     </div>
-                    <div className="lnd-fade" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
-                        <span style={{ font: '400 12px/16px var(--font-mono)', color: MUTED }}>Crypto, tokenized gold, stocks, ETFs and FX · Data by CoinGecko</span>
+                    <div {...intro(6)} className="lnd-fade h3-stage">
+                        <div ref={card} className="h3-browser">
+                            <div className="h3-browser-bar">
+                                <span className="h3-mono">{demo.shown.url}</span>
+                                <span className="h3-livetag"><i className="h3-live" />Live</span>
+                            </div>
+                            <div ref={chart} style={{ padding: '12px 16px 8px' }}>
+                                <DemoChart dataset={demo.shown.dataset} shared={demo.shown.shared} plotHeight={340} />
+                            </div>
+                        </div>
                     </div>
                 </div>
             </section>
 
-            <div className="lnd-fade" style={{ maxWidth: 1280, margin: '0 auto', padding: '128px 24px', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 128 }}>
-                <section style={{ display: 'flex', flexDirection: 'column', gap: 48 }}>
-                    <SectionHead title="Stop screenshotting your trading terminal." line="Trading platforms are built for execution, not storytelling. They’re cluttered with indicators nobody asked for and look awful in a post. Describe what you want (tokens, timeframes and key events) and Plotline builds a clean chart in seconds." />
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 24, flexWrap: 'wrap' }}>
-                        <div inert style={{ flex: '1 1 420px', minWidth: 0 }}><PromptInput value={EXAMPLE.sentence} onChange={() => undefined} tickers={TICKERS} /></div>
-                        <ArrowRight size={24} style={{ color: 'var(--accent-secondary)', flexShrink: 0 }} />
-                        <ExampleChart />
-                    </div>
-                </section>
+            <Assets />
+            <div className="h3-page">
+                <Receipts />
+                <Embeds />
+                <Platforms />
+                <Gallery />
+            </div>
 
-                <section style={{ display: 'flex', flexDirection: 'column', gap: 48 }}>
-                    <SectionHead title="Every chart remembers when you shared it." line="Static screenshots age poorly and are easy to fake. By default, Plotline locks in the price at the moment you share. When someone opens your chart days or months later, they see what happened since, alongside where you called it. No edits, no cropped timelines, no arguments." />
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 32, flexWrap: 'wrap' }}>
-                        <ExampleChart />
-                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 12 }}>
-                            <div style={{ ...stamp, font: '400 12px/16px var(--font-mono)' }}>Shared at $0.0000214 · Dec 5</div>
-                            <div style={{ ...stamp, font: '500 13px/16px var(--font-sans)', color: 'var(--positive)' }}><TrendingUp size={14} />+227% since shared</div>
+            <section className="h3-page" style={{ paddingTop: 160 }}>
+                <div data-reveal="" data-enter="cta" className="h3-cta">
+                    <DotField field={CLOSE_FIELD} className="h3-field h3-field-cta" />
+                    <div className="h3-cta-body">
+                        <div className="h3-stack" style={{ maxWidth: 640 }}>
+                            <span className="h3-mono" style={{ color: '#AEB8FE' }}>Free to start · No wallet needed</span>
+                            <h2 className="h3-h2">Your chart is one sentence away.</h2>
+                        </div>
+                        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                            <a href="#top" className="h3-cta-btn" data-solid onClick={startCharting}>Make a chart<ArrowRight size={16} /></a>
+                            <a href="#gallery" className="h3-cta-btn">Browse styles</a>
                         </div>
                     </div>
-                    <p style={{ ...sub, fontSize: 16, lineHeight: '24px', fontStyle: 'italic' }}>Writing general commentary? Toggle price-locking off before you share.</p>
-                </section>
+                </div>
+            </section>
 
-                <section style={{ display: 'flex', flexDirection: 'column', gap: 48 }}>
-                    <SectionHead title="One chart. The right format for every platform." line="Every publishing tool handles embeds differently: what works on a blog breaks in an email inbox. Pick where you’re posting (X, Substack, beehiiv, Ghost, Discord or Notion) and Plotline hands you the format that renders cleanly there: an interactive embed, a live link or a high-res image." />
-                    <div style={{ display: 'flex', justifyContent: 'center', padding: '64px 24px', borderRadius: 24, background: 'var(--bg-tint)' }}>
-                        <ShareSheet inline shared={SHARED_EXAMPLE} at={SHARED_AT} price={SHARED_EXAMPLE.anchor_price ?? 0} busy={false} signedIn onCreate={() => undefined} onClose={() => undefined}
-                            preview={<div style={{ ...tile, height: '100%', borderRadius: 0, border: 0, justifyContent: 'center' }}><LineChart series={EXAMPLE.series} variant="heat" width={420} height={150} /></div>} />
+            <footer className="h3-footer">
+                <div className="h3-page h3-footer-cols">
+                    <div className="h3-stack" style={{ flex: '2 1 280px', minWidth: 0, gap: 16 }}>
+                        <span className="ui-wordmark">plotline</span>
+                        <p className="h3-footer-blurb">Live charts from one sentence, with the receipt built in.</p>
                     </div>
-                </section>
-
-                <section style={{ display: 'flex', flexDirection: 'column', gap: 48 }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 24 }}>
-                        {AUDIENCES.map(c => (
-                            <Card key={c.title} padding={32}>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minHeight: 200 }}>
-                                    <div style={{ width: 52, height: 52, borderRadius: 9999, background: 'var(--surface-2)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><c.icon size={22} /></div>
-                                    <span style={{ font: '400 36px/44px var(--font-sans)', letterSpacing: -0.5 }}>{c.title}</span>
-                                    <span style={{ color: MUTED }}>{c.line}</span>
-                                </div>
-                            </Card>
-                        ))}
+                    {FOOTER_LINKS.map(([title, links]) => (
+                        <div key={title} className="h3-stack h3-links">
+                            <span className="h3-mono">{title}</span>
+                            {links.map(([label, href]) => <a key={label} href={href} onClick={href === '#top' ? startCharting : undefined}>{label}</a>)}
+                        </div>
+                    ))}
+                </div>
+                <div className="h3-page" style={{ paddingTop: 56 }}>
+                    <div className="h3-legal">
+                        <p style={{ margin: 0, maxWidth: 640 }}>Charts are for information only and are not financial advice. Prices can be delayed.</p>
+                        <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'center' }}>
+                            <Badge tone="neutral">Data by CoinGecko</Badge>
+                            <span>© 2026 Plotline</span>
+                            <a href="#">Terms</a>
+                            <a href="#">Privacy</a>
+                        </div>
                     </div>
-                </section>
-
-                <section style={{ borderRadius: 24, background: 'var(--bg-tint)', padding: '128px 24px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 24, textAlign: 'center' }}>
-                    <h2 style={{ ...h2, textWrap: 'balance' }}>Make your next chart in ten seconds.</h2>
-                    <p style={sub}>Free to use. No credit card, no bloat.</p>
-                    <Button onClick={startCharting}>Start charting</Button>
-                </section>
-            </div>
-            <footer style={{ textAlign: 'center', padding: '0 24px 48px', font: '400 12px/16px var(--font-mono)', color: 'var(--text-tertiary)' }}>Prices by CoinGecko</footer>
+                </div>
+                <div aria-hidden="true" className="h3-word"><div ref={word}>plotline</div></div>
+            </footer>
         </div>
     );
 }

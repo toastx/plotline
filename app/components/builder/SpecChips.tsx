@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { Calendar, MapPin, MessageSquare, Palette, Plus, Type, Wallet, X } from 'lucide-react';
+import { AlignLeft, Calendar, MapPin, MessageSquare, Palette, Plus, Wallet, X } from 'lucide-react';
 import type { AnchorKind, ChartSpec, LineStyle, SeriesSpec, SeriesTheme, TokenResult, Variant } from '@plotline/types';
 import { Button, Chip, TextField, TokenLogo } from '@/components/ui/core';
 import { AccentPicker, DateRangePicker, SegmentedControl, type RangePreset } from '@/components/ui/forms';
@@ -11,11 +11,11 @@ import { fmtDay } from '@/lib/charts/model';
 import { resolveSeriesStyles } from '@/lib/charts/plotline';
 import { ApiFailure, isAbort, searchTokens } from '@/lib/client-api';
 import {
-    BASE58, MAX_ASIDE, MAX_SERIES, MAX_TEXT, daysAgo, fitRange, midpoint, rangeLabel, sameSeries, describeToken, seriesFrom, seriesKey, without,
+    BASE58, MAX_SERIES, daysAgo, fitRange, midpoint, rangeLabel, sameSeries, describeToken, seriesFrom, seriesKey, without,
 } from '@/lib/spec-edit';
 
 export type Edit = (fn: (s: ChartSpec) => ChartSpec) => void;
-export type OpenKey = 'style' | 'text' | 'range' | 'anchor' | 'notes' | 'wallet' | 'theme' | 'add' | `swap:${number}` | null;
+export type OpenKey = 'style' | 'range' | 'anchor' | 'notes' | 'wallet' | 'theme' | 'add' | `swap:${number}` | null;
 
 // `satisfies` fails to compile when a variant is added to the generated type and not named here
 const VARIANT_NAMES = { heat: 'Heat', hairline: 'Hairline', report: 'Report' } satisfies Record<Variant, string>;
@@ -144,17 +144,7 @@ export default function SpecChips({ spec, edit, open, setOpen, maxNote, onMaxNot
                 </Popover>
             ))}
 
-            {wrap(<Chip icon={Type} label="Text" caret active={open === 'text'} onClick={() => toggle('text')} />, 'text', (
-                <Popover width={340} title="Text" onClose={() => setOpen(null)} padding={16}>
-                    <TextField size="sm" label="Title" maxLength={MAX_TEXT} value={spec.title} onChange={e => edit(s => ({ ...s, title: e.target.value }))} />
-                    <label className="ui-field">
-                        <span className="ui-field-label">Aside</span>
-                        <textarea className="ui-textarea" rows={4} maxLength={MAX_ASIDE} value={spec.aside ?? ''}
-                            onChange={e => edit(s => (e.target.value.trim() ? { ...s, aside: e.target.value } : without(s, 'aside')))} />
-                        <span className="ui-field-hint">{spec.aside?.length ?? 0}/{MAX_ASIDE}. Shown beside the plot.</span>
-                    </label>
-                </Popover>
-            ))}
+            <Chip icon={AlignLeft} label="Note" onClick={() => document.getElementById('pl-note-input')?.focus()} title="Edit the note under the title" />
 
             {spec.series.map((s, i) => wrap(
                 <Chip logo={<TokenLogo symbol={s.label} size={24} />} label={s.label} active={open === `swap:${i}`} onClick={() => toggle(`swap:${i}`)}

@@ -13,7 +13,7 @@ import { useAccount, useSignIn } from '@/lib/account';
 import { LOGIN_CONFIGURED } from '@/lib/auth';
 import { ApiFailure, createChart, isAbort, previewChart } from '@/lib/client-api';
 import { limitTokens, replaceName, tokensIn } from '@/lib/prompt-fix';
-import { MAX_SERIES, dataKey, describeToken, fitRange, iso, noteIndices, requestSpec, seriesFrom } from '@/lib/spec-edit';
+import { MAX_SERIES, dataKey, describeToken, fitRange, iso, noteIndices, requestSpec, seriesFrom, without } from '@/lib/spec-edit';
 import { ChartSkeleton, StageError, StageNote, UnavailableNotice } from './ChartStage';
 import ShareSheet, { type Shared } from './ShareSheet';
 import { BUILDER_W } from '@/lib/charts/layout';
@@ -434,7 +434,8 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
                         <div className={skelOut ? 'bld-arrive' : undefined} data-in={chartIn || undefined} style={{ position: 'relative', maxWidth: BUILDER_W, marginInline: 'auto' }}>
                             <div style={{ opacity: down ? 0.3 : loading ? 0.6 : 1, transition: 'opacity var(--dur-state)' }}>
                                 <MultiLayerCanvas spec={chartSpec} data={shown.data} wordmark tag={suggested ? 'Suggested' : undefined} subtitle={suggested ? 'last 90 days' : undefined}
-                                    animateIn={skelOut} hoverHint="Click to add an annotation" onPlotClick={onPlotClick} onNoteClick={onNoteClick} maxWidth={BUILDER_W} />
+                                    animateIn={skelOut} hoverHint="Click to add an annotation" onPlotClick={onPlotClick} onNoteClick={onNoteClick} maxWidth={BUILDER_W}
+                                    onTitleChange={title => edit(s => ({ ...s, title }))} onAsideChange={v => edit(s => (v.trim() ? { ...s, aside: v } : without(s, 'aside')))} />
                             </div>
                             {spec && <AnnotationsDrawer open={open === 'notes'} spec={spec} data={shown.data} edit={edit} onClose={() => setOpen(null)} view={noteView} onView={setNoteView} />}
                         </div>
