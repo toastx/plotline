@@ -1,14 +1,15 @@
 'use client';
 // The product chart (embed, share page, builder): the Plotline look on one canvas with wheel zoom, drag pan and a crosshair.
 // Geometry comes from lib/charts/plotline.ts, recomputed per frame for the visible window (series rebased at its left edge).
-import { ChartSpline, Download, Sparkles, Wallet } from 'lucide-react';
+import { AlignLeft, ChartSpline, Download, Pencil, Sparkles, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChartData, ChartSpec } from '@plotline/types';
-import { buildModel, fmtAxis, fmtDay, fmtPct, fmtSignedUsd, lowerBound, nearest, nice, partsText } from '@/lib/charts/model';
+import { buildModel, fmtAxis, fmtDay, fmtPct, fmtSignedUsd, lowerBound, nearest, nice, partsText, timeTicks } from '@/lib/charts/model';
 import {
     PAD, geometry, hoverAt, overlays, pctOf, rangeFrom, tooltipPos, visibleRanges, walletLine, windowLines,
 } from '@/lib/charts/plotline';
-import { ASIDE_SHARE, CARD_W, RATIO } from '@/lib/charts/layout';
+import { CARD_W, RATIO } from '@/lib/charts/layout';
+import { MAX_ASIDE, MAX_TEXT } from '@/lib/spec-edit';
 import '@/components/charts/plotline.css';
 import { kit } from './canvasKit';
 import { fitY, useCanvasView, type Frame } from './useCanvasView';
@@ -33,6 +34,10 @@ export type PlotlineChartProps = {
     animateIn?: boolean;
     /** Range segmented control (zooms the loaded data) + download button. Default true. */
     showToolbar?: boolean;
+    /** Makes the title editable in place (a pencil beside it). */
+    onTitleChange?: (title: string) => void;
+    /** Makes the note line under the title editable ("Add a note, thesis or context"). */
+    onAsideChange?: (aside: string) => void;
     /** A click on an annotation pill reports the note it shows. */
     onNoteClick?: (note: Note) => void;
     /** Chart id: enables the download button (the PNG card from /api/render). */
@@ -53,12 +58,13 @@ const Y_EASE = 14;
 const mix = (c: string, pct: number) => `color-mix(in srgb, ${c} ${pct}%, transparent)`;
 
 export default function MultiLayerCanvas({
-    spec, data, wordmark = false, tag, subtitle: subtitleProp, showTitle = true, onPlotClick, onNoteClick, hoverT, hoverHint, animateIn = false,
+    spec, data, wordmark = false, tag, subtitle: subtitleProp, showTitle = true, onPlotClick, onNoteClick, onTitleChange, onAsideChange, hoverT, hoverHint, animateIn = false,
     showToolbar = true, chartId, showReadouts = true, showFooter = true, transparent = false, borderless = false, maxWidth = CARD_W,
 }: PlotlineChartProps) {
     const m = useMemo(() => buildModel(spec, data), [spec, data]);
     const ranges = useMemo(() => visibleRanges(m), [m]);
     const [range, setRange] = useState('ALL');
+    const [titleEdit, setTitleEdit] = useState<string | null>(null);   // the title as it was when editing began, to restore if it is left empty
     const from = rangeFrom(m, range), to = m.t1;
     const lines = useMemo(() => windowLines(m, from), [m, from]);   // % values are fixed per range tab; zoom and pan never rebase them
     const u0 = (from - m.t0) / m.dt;
@@ -144,7 +150,9 @@ export default function MultiLayerCanvas({
         const sans = css('--font-sans'), mono = css('--font-mono');
         // Price axis of the focused series: round prices, placed on the % scale the lines are drawn in
         const base = lines[activeIdx].c[0], slope = g.y(1) - g.y(0), priceAt = (py: number) => base * (1 + (py - g.y(0)) / slope / 100);
-        const [pa, pb] = [priceAt(PAD.t), priceAt(H - PAD.b)], nt = nice(Math.min(pa, pb), Math.max(pa, pb), 4);
+        const [pa, pb] = [priceAt(PAD.t), priceAt(H - PAD.b)], nt = nice(Math.min(pa, pb), Math.max(pa, pb), Math.max(4, Math.round((H - PAD.t - PAD.b) / 44)));   // a price about every 44px
+        // A date about every 70px of the visible window (not geometry's coarser ~90px ones)
+        const xTicks = timeTicks(a, b, Math.max(2, Math.floor((g.r - g.l) / 70))).map(k => ({ left: g.x(k.t), label: k.label })).filter(k => k.left > g.l + 20 && k.left < g.r - 20);
         const yTicks = nt.t.map(p => ({ top: g.y((p / base - 1) * 100), label: partsText(fmtAxis(p, nt.step)) }));
         const colors = lines.map(l => col(l.color)), main = colors[activeIdx];
         const w = variant === 'report' ? 2.75 : variant === 'heat' ? 2.25 : 2.5;
@@ -162,7 +170,7 @@ export default function MultiLayerCanvas({
         if (variant === 'report') {
             seg(g.l, g.top, g.r, g.top, hair);
             seg(g.l, g.bottom, g.r, g.bottom, hair);
-            g.xTicks.forEach(x => seg(x.left, g.top, x.left, g.bottom, hair, [3, 3]));
+            xTicks.forEach(x => seg(x.left, g.top, x.left, g.bottom, hair, [3, 3]));
         }
         if (variant !== 'hairline') yTicks.forEach(y => seg(g.l, y.top, g.r, y.top, hair, [2, 4]));
         seg(g.l, g.zeroY, g.r, g.zeroY, dim, [2, 4], 0.35);
@@ -215,7 +223,7 @@ export default function MultiLayerCanvas({
         ctx.restore();
 
         yTicks.forEach(y => text(y.label, 0, y.top, `400 12px ${mono}`, dim));
-        g.xTicks.forEach(x => text(x.label, x.left, H - 8, `400 12px ${mono}`, dim, 'center'));
+        xTicks.forEach(x => text(x.label, x.left, H - 8, `400 12px ${mono}`, dim, 'center'));
         notes.forEach(n => {
             pills.current.push({ x: n.left, y: n.y, w: n.w, note: { label: n.e.label, t: n.e.t } });
             box(n.left, n.y, n.w, 24, 12, surf, hair);
@@ -269,9 +277,15 @@ export default function MultiLayerCanvas({
             style={{ aspectRatio: RATIO[spec.aspect], maxWidth, marginInline: 'auto' }}>
             <div className="pl-row">
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, minWidth: 0 }}>
-                    {showTitle && <span className="pl-title">{spec.title}</span>}
+                    {showTitle && (titleEdit !== null ? (
+                        <input className="pl-title-input" autoFocus aria-label="Title" maxLength={MAX_TEXT} value={spec.title} size={Math.max(8, spec.title.length)}
+                            onChange={e => onTitleChange?.(e.target.value)}
+                            onBlur={() => { if (!spec.title.trim()) onTitleChange?.(titleEdit); setTitleEdit(null); }}
+                            onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { onTitleChange?.(titleEdit); setTitleEdit(null); } }} />
+                    ) : <span className="pl-title">{spec.title}</span>)}
                     <span className="pl-subtitle">{subtitle}</span>
                     {tag && <span className="pl-tag"><Sparkles size={12} />{tag}</span>}
+                    {showTitle && onTitleChange && titleEdit === null && <button type="button" className="pl-edit" aria-label="Edit title" onClick={() => setTitleEdit(spec.title)}><Pencil size={14} /></button>}
                 </div>
                 {showToolbar && (
                     <div className="pl-tools">
@@ -286,6 +300,15 @@ export default function MultiLayerCanvas({
                     </div>
                 )}
             </div>
+
+            {(onAsideChange || spec.aside) && (
+                <div className="pl-note">
+                    <AlignLeft size={16} />
+                    {onAsideChange
+                        ? <input id="pl-note-input" aria-label="Note" placeholder="Add a note, thesis or context" maxLength={MAX_ASIDE} value={spec.aside ?? ''} onChange={e => onAsideChange(e.target.value)} />
+                        : <p>{spec.aside}</p>}
+                </div>
+            )}
 
             {showReadouts && <div className={`pl-readouts${animateIn ? ' pl-settle' : ''}`}>
                 {lines.map((l, i) => {
@@ -324,7 +347,6 @@ export default function MultiLayerCanvas({
                 <div ref={plotRef} className="pl-plot">
                     <canvas ref={canvasRef} aria-hidden className="absolute inset-0 size-full cursor-crosshair touch-none" {...bind} />
                 </div>
-                {spec.aside && <p className="pl-aside" style={{ flexBasis: `${ASIDE_SHARE * 100}%` }}>{spec.aside}</p>}
             </div>
 
             {showFooter && <div className="pl-footer">

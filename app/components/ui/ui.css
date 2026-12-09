@@ -148,6 +148,8 @@ button.ui-chip:hover { background: var(--surface-2-hover); }
 
 .ui-mono { font: 400 12px/16px var(--font-mono); font-variant-numeric: tabular-nums; }
 .ui-wordmark { font: 500 22px/28px var(--font-sans); letter-spacing: -0.6px; color: var(--text-primary); text-decoration: none; background: none; border: 0; padding: 0; cursor: pointer; }
+.ui-header-center { position: absolute; left: 50%; transform: translateX(-50%); }
+@media (max-width: 767px) { .ui-header-center { display: none; } }
 .ui-avatar { width: 36px; height: 36px; border-radius: 9999px; background: var(--accent-fill); color: var(--on-accent-fill); display: inline-flex; align-items: center; justify-content: center; font: 500 13px/16px var(--font-sans); border: 0; cursor: pointer; }
 .ui-prompt input::placeholder { color: var(--text-tertiary); opacity: 1; }
 
@@ -161,12 +163,11 @@ button.ui-chip:hover { background: var(--surface-2-hover); }
 /* While going back, the builder sits above the landing and fades out (top is set inline to keep it where it was scrolled). */
 .shell-layer { position: fixed; left: 0; right: 0; z-index: 30; background: var(--bg-tint); min-height: 100vh; }
 .shell-layer[data-out] { opacity: 0; pointer-events: none; transition: opacity var(--dur-xfade) var(--ease-state); }
-/* The landing, leaving: the hero lifts away, the ribbons stop, the whole page recedes into the builder's tint */
+/* The landing, leaving: the hero lifts away, the whole page recedes into the builder's tint */
 .lnd { transition: opacity calc(var(--dur-glide) * 0.85) var(--ease-state); }
 .lnd[data-leaving] { pointer-events: none; opacity: 0; }
 .lnd .lnd-fade { transition: opacity calc(var(--dur-glide) * 0.4) var(--ease-state), transform var(--dur-glide) var(--ease-enter); }
 .lnd[data-leaving] .lnd-fade { opacity: 0; transform: translateY(-18px); }
-.lnd[data-leaving] .lnd-bg g { animation-play-state: paused; }
 .lnd[data-entering] { animation: pl-lnd-in var(--dur-xfade) var(--ease-enter) both; }
 @keyframes pl-lnd-in { from { opacity: 0; } to { opacity: 1; } }
 /* the builder, arriving: everything under the prompt rises in after the prompt starts its glide */
