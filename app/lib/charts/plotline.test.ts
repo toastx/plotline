@@ -130,3 +130,9 @@ test('focus switches primary geometry and hover ring to the selected token', () 
     assert.equal(h1.ys[1].focus, true);
     assert.equal(h1.ys[0].focus, false);
 });
+
+test('each series keeps its own logo through the window', () => {
+    const withImage = { ...(data as object), series: [{ label: 'A', image: 'https://img.test/a.png', candles: candles(30, i => 1 + i) }, { label: 'B', candles: candles(30, i => 2 + i) }] } as never;
+    const lines = windowLines(buildModel(spec, withImage), t0);
+    assert.deepEqual(lines.map(l => l.image), ['https://img.test/a.png', undefined]);
+});

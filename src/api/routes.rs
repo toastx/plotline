@@ -23,6 +23,7 @@ use crate::{
         coingecko::CoinGecko,
         llm::Llm,
         preview::{self, Limiter},
+        prices,
     },
     auth::{self, Jwks},
     charts::handlers,
@@ -43,6 +44,8 @@ pub struct AppState {
     /// Random per process; keeps anonymous log tags unlinkable across restarts.
     pub anon_salt: Arc<str>,
     pub data: Cache<String, Arc<ChartData>>,
+    /// Held while prices are fetched: one CoinGecko call per stale window, and ticks never overlap.
+    pub price_flight: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl AppState {
@@ -59,6 +62,7 @@ impl AppState {
                 .max_capacity(1_000)
                 .time_to_live(Duration::from_secs(60))
                 .build(),
+            price_flight: Arc::default(),
         })
     }
 
@@ -96,10 +100,11 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         .route("/v1/charts", post(handlers::create).get(handlers::list))
         .route("/v1/me", get(handlers::me))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth::session_gate));
+    let public = Router::new().route("/v1/prices", get(prices::prices));
     Ok(Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .merge(internal)
-        .merge(open.merge(session).layer(cors))
+        .merge(open.merge(session).merge(public).layer(cors))
         .with_state(state))
 }
 

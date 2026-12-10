@@ -100,7 +100,7 @@ pub async fn create(
     }
 
     let anchor_price = match spec.anchor {
-        Some(_) => builder::build(&state.cg, &spec, now, None)
+        Some(_) => builder::build(&state.cg, state.db.as_ref(), &spec, now, None)
             .await?
             .anchor
             .map(|a| a.price),
@@ -262,7 +262,9 @@ pub async fn internal_chart_data(
                 let row = db::get_chart(state.pool()?, &id).await?.ok_or(AppError::NotFound)?;
                 (row.spec, row.anchor_price)
             };
-            builder::build(&state.cg, &spec, now, frozen).await.map(Arc::new)
+            builder::build(&state.cg, state.db.as_ref(), &spec, now, frozen)
+                .await
+                .map(Arc::new)
         })
         .await
         .map_err(|e| (*e).clone())?;

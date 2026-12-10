@@ -5,7 +5,8 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const replaceName = (prompt: string, name: string, replacement: string) => prompt.replace(new RegExp(`\\$?\\b${esc(name)}\\b`, 'i'), replacement);
 
 const STOP = new Set(['VS', 'AND', 'THE', 'SINCE', 'OVER', 'LAST', 'FROM', 'MARK', 'DARK', 'LIGHT', 'DAYS', 'WEEK', 'WEEKS', 'MONTH', 'MONTHS', 'YEAR', 'YEARS', 'TO', 'IN', 'OF']);
-const TOKEN = /\$[A-Za-z0-9]{2,12}\b|\b[1-9A-HJ-NP-Za-km-z]{32,44}\b|\b[A-Z][A-Z0-9]{1,9}\b/g;
+// The API's forex pairs (EUR/USD, JPY/USD, ...), with or without the slash, count as one token, not as EUR and USD
+const TOKEN = /\$[A-Za-z0-9]{2,12}\b|\b[1-9A-HJ-NP-Za-km-z]{32,44}\b|\b(?:EUR|JPY|GBP|AUD)\/?USD\b|\b[A-Z][A-Z0-9]{1,9}\b/g;
 
 /** Token-like words in a sentence: `$TICKERS`, ALLCAPS words and mint addresses. */
 export function tokensIn(prompt: string): { text: string; index: number }[] {

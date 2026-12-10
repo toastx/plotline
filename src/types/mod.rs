@@ -215,6 +215,9 @@ pub struct SeriesData {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub address: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image: Option<String>,
     pub candles: Vec<Candle>,
 }
 
@@ -396,6 +399,9 @@ pub struct TokenResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub rank: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -433,6 +439,34 @@ pub struct ApiErrorBody {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub retry_after: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum AssetClass {
+    Crypto,
+    Stock,
+    Etf,
+    Forex,
+    Commodity,
+}
+
+/// One home-page card. `sparkline` is about 40 USD (or pair) prices, oldest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct AssetPrice {
+    pub symbol: String,
+    pub class: AssetClass,
+    pub price: f64,
+    pub change_24h_pct: f64,
+    pub sparkline: Vec<f64>,
+    /// CoinGecko logo; null for the gold and silver cards (commodities).
+    pub logo_url: Option<String>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct PricesResponse {
+    pub prices: Vec<AssetPrice>,
 }
 
 /// Error envelope of every route.
@@ -493,6 +527,9 @@ mod tests {
             decl::<TokenResult>(&cfg),
             decl::<TokenSearchResponse>(&cfg),
             decl::<InternalChartResponse>(&cfg),
+            decl::<AssetClass>(&cfg),
+            decl::<AssetPrice>(&cfg),
+            decl::<PricesResponse>(&cfg),
             decl::<ApiErrorBody>(&cfg),
             decl::<ApiError>(&cfg),
         ];

@@ -14,7 +14,7 @@ use serde::Deserialize;
 
 use crate::{
     api::{
-        coingecko::resolve,
+        coingecko::{CoinGecko, resolve},
         keywords,
         llm::{self, LlmSpec},
         routes::AppState,
@@ -23,7 +23,10 @@ use crate::{
     charts::builder,
     db,
     error::{ApiJson, ApiQuery, AppError},
-    types::{AnchorSpec, Annotation, ChartSpec, PreviewRequest, PreviewResponse, Range, Theme, TokenSearchResponse},
+    types::{
+        AnchorSpec, Annotation, ChartSpec, PreviewRequest, PreviewResponse, Range, Resolution, SeriesSpec, Theme,
+        TokenSearchResponse,
+    },
 };
 
 const WINDOW: Duration = Duration::from_secs(60);
@@ -142,6 +145,44 @@ async fn extract(state: &AppState, prompt: &str, now: DateTime<Utc>, warnings: &
     }
 }
 
+/// Keeps an onchain series that has candles. If its pool has none (a 404 or an empty list) and the
+/// name also resolved to a CoinGecko coin, uses the coin series instead and says so. The probe is
+/// the same request the chart build makes next, so it is answered from the cache and costs no
+/// extra CoinGecko call. Other errors are left for the build to report.
+async fn with_coin_fallback(
+    cg: &CoinGecko,
+    resolved: resolve::Resolved,
+    range: &Range,
+    now: DateTime<Utc>,
+) -> (SeriesSpec, Option<String>) {
+    let (
+        SeriesSpec::Onchain {
+            network,
+            address,
+            label,
+        },
+        Some(coin),
+    ) = (&resolved.series, resolved.coin_fallback.clone())
+    else {
+        return (resolved.series, None);
+    };
+    let (from, to) = (range.from.timestamp(), range.to.unwrap_or(now).timestamp());
+    if from >= to {
+        return (resolved.series, None);
+    }
+    let probe = cg
+        .onchain_candles(network, address, from, to, Resolution::pick(to - from), now.timestamp())
+        .await;
+    match probe {
+        Ok(f) if !f.candles.is_empty() => (resolved.series, None),
+        Ok(_) | Err(AppError::TokenNotFound { .. }) => {
+            let warning = format!("{label} has no Solana pool data, using CoinGecko price");
+            (coin, Some(warning))
+        }
+        Err(_) => (resolved.series, None),
+    }
+}
+
 /// Sentence -> validated spec plus warnings. Defaults: heat, last 3 months, dark.
 pub async fn spec_from_prompt(
     state: &AppState,
@@ -179,7 +220,18 @@ pub async fn spec_from_prompt(
             "name 1 to 3 tokens, e.g. $BONK or a mint address".into(),
         ));
     }
-    let series: Vec<_> = resolved.into_iter().map(|r| r.series).collect();
+    let range = Range {
+        from: parsed.from.unwrap_or(now - ChronoDuration::days(DEFAULT_RANGE_DAYS)),
+        to: parsed.to,
+    };
+    let checked = join_all(
+        resolved
+            .into_iter()
+            .map(|r| with_coin_fallback(&state.cg, r, &range, now)),
+    )
+    .await;
+    warnings.extend(checked.iter().filter_map(|(_, w)| w.clone()));
+    let series: Vec<_> = checked.into_iter().map(|(s, _)| s).collect();
 
     let title = parsed
         .title
@@ -190,10 +242,7 @@ pub async fn spec_from_prompt(
         variant: parsed.variant.unwrap_or_default(),
         title,
         series,
-        range: Range {
-            from: parsed.from.unwrap_or(now - ChronoDuration::days(DEFAULT_RANGE_DAYS)),
-            to: parsed.to,
-        },
+        range,
         anchor: parsed.anchor.map(|a| AnchorSpec { at: a.at, kind: a.kind }),
         annotations: parsed
             .annotations
@@ -231,7 +280,7 @@ pub async fn preview(
             return Err(AppError::InvalidSpec("send either \"prompt\" or \"spec\"".into()));
         }
     };
-    let data = builder::build(&state.cg, &spec, now, None).await?;
+    let data = builder::build(&state.cg, state.db.as_ref(), &spec, now, None).await?;
     Ok(Json(PreviewResponse { spec, data, warnings }))
 }
 
@@ -254,8 +303,15 @@ pub async fn token_search(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
+    use serde_json::{Value, json};
+
     use super::*;
-    use crate::{testutil::test_state, types::TokenKind};
+    use crate::{
+        testutil::{BONK, NO_POOL_MINT, spawn_app, state_counting_ohlcv, test_state},
+        types::TokenKind,
+    };
 
     #[tokio::test]
     async fn limiter_counts_per_key_and_limit() {
@@ -296,6 +352,208 @@ mod tests {
         }
         let kind = resolve::search(&state.cg, "bonk").await.expect("s")[0].kind;
         assert_eq!(kind, TokenKind::Onchain);
+    }
+
+    #[tokio::test]
+    async fn onchain_token_without_pool_data_falls_back_to_its_coin() {
+        let now: DateTime<Utc> = "2026-12-06T10:00:00Z".parse().expect("now");
+        let (state, _) = state_counting_ohlcv().await;
+        // AUDD resolves to a Solana mint whose OHLCV is a 404, EMPTYC to one with no candles
+        for (prompt, label, coin_id) in [
+            ("$AUDD last 90 days", "AUDD", "novatti-australian-digital-dollar"),
+            ("$EMPTYC last 90 days", "EMPTYC", "empty-coin"),
+        ] {
+            let (spec, warnings) = spec_from_prompt(&state, prompt, now).await.expect(prompt);
+            assert!(
+                matches!(&spec.series[..], [SeriesSpec::Coin { id, .. }] if id == coin_id),
+                "{prompt}: {:?}",
+                spec.series
+            );
+            assert_eq!(
+                warnings,
+                [format!("{label} has no Solana pool data, using CoinGecko price")]
+            );
+        }
+        // mixed with a healthy onchain token, only the dead one switches
+        let (spec, warnings) = spec_from_prompt(&state, "$AUDD vs $BONK last 90 days", now)
+            .await
+            .expect("mixed");
+        assert!(matches!(spec.series[0], SeriesSpec::Coin { .. }));
+        assert!(matches!(&spec.series[1], SeriesSpec::Onchain { address, .. } if address == BONK));
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn healthy_onchain_token_costs_no_extra_candle_requests() {
+        let now: DateTime<Utc> = "2026-12-06T10:00:00Z".parse().expect("now");
+
+        // resolving a prompt (which probes the pool) and then building the chart ...
+        let (state, hits) = state_counting_ohlcv().await;
+        let (spec, warnings) = spec_from_prompt(&state, "$BONK last 90 days", now).await.expect("spec");
+        assert!(matches!(spec.series[0], SeriesSpec::Onchain { .. }) && warnings.is_empty());
+        crate::charts::builder::build(&state.cg, None, &spec, now, None)
+            .await
+            .expect("build");
+        let with_probe = hits.load(Ordering::SeqCst);
+
+        // ... sends exactly the requests that building the same spec alone sends
+        let (other, alone_hits) = state_counting_ohlcv().await;
+        crate::charts::builder::build(&other.cg, None, &spec, now, None)
+            .await
+            .expect("build");
+        let alone = alone_hits.load(Ordering::SeqCst);
+        assert!(alone >= 1);
+        assert_eq!(with_probe, alone);
+    }
+
+    #[tokio::test]
+    async fn pasted_mint_and_explicit_specs_are_never_rewritten() {
+        let (state, _) = state_counting_ohlcv().await;
+        let base = spawn_app(state).await;
+        let http = reqwest::Client::new();
+        let post = |body: Value| {
+            http.post(format!("{base}/v1/charts/preview"))
+                .header("authorization", "Bearer dev")
+                .json(&body)
+                .send()
+        };
+        // a mint pasted directly has no coingecko id to fall back to: still token_not_found
+        let res = post(json!({"prompt": format!("{NO_POOL_MINT} last 90 days")}))
+            .await
+            .expect("mint");
+        assert_eq!(res.status(), 422);
+        let body: Value = res.json().await.expect("json");
+        assert_eq!(body["error"]["code"], "token_not_found");
+        // so is an explicit onchain spec for the same mint
+        let spec = json!({"v": 1, "title": "t", "range": {"from": "2026-10-01T00:00:00Z", "to": null},
+            "series": [{"kind": "onchain", "network": "solana", "address": NO_POOL_MINT, "label": "AUDD"}]});
+        let res = post(json!({"spec": spec})).await.expect("spec");
+        assert_eq!(res.status(), 422);
+        // while the name resolves to a coin and charts end to end
+        let res = post(json!({"prompt": "AUDD vs BONK last 90 days"}))
+            .await
+            .expect("name");
+        assert_eq!(res.status(), 200);
+        let body: Value = res.json().await.expect("json");
+        assert_eq!(body["spec"]["series"][0]["kind"], "coin");
+        assert_eq!(body["spec"]["series"][1]["kind"], "onchain");
+        assert_eq!(body["data"]["series"].as_array().map(Vec::len), Some(2));
+        assert_eq!(
+            body["warnings"][0],
+            "AUDD has no Solana pool data, using CoinGecko price"
+        );
+    }
+
+    #[tokio::test]
+    async fn currency_pairs_chart_as_coin_series() {
+        let state = test_state(false).await;
+        let now: DateTime<Utc> = "2026-12-06T10:00:00Z".parse().expect("now");
+        let cases = [
+            ("jpy/usd last 90 days", vec![("JPY/USD", "jpysc")], "JPY/USD"),
+            (
+                "eur/usd vs gbp/usd since Oct 3",
+                vec![("EUR/USD", "euro-coin"), ("GBP/USD", "tokenised-gbp")],
+                "EUR/USD vs GBP/USD",
+            ),
+            (
+                "AUDUSD last 30 days",
+                vec![("AUD/USD", "novatti-australian-digital-dollar")],
+                "AUD/USD",
+            ),
+        ];
+        for (prompt, series, title) in cases {
+            let (spec, warnings) = spec_from_prompt(&state, prompt, now).await.expect(prompt);
+            let got: Vec<(&str, &str)> = spec
+                .series
+                .iter()
+                .map(|s| match s {
+                    SeriesSpec::Coin { id, label } => (label.as_str(), id.as_str()),
+                    SeriesSpec::Onchain { .. } => panic!("{prompt}: pairs are never onchain"),
+                })
+                .collect();
+            assert_eq!(got, series, "{prompt}");
+            assert_eq!(spec.title, title, "{prompt}");
+            assert!(warnings.is_empty(), "{prompt}: no fallback needed, {warnings:?}");
+        }
+        // mixed with an onchain token
+        let (spec, _) = spec_from_prompt(&state, "BONK vs EUR/USD", now).await.expect("mixed");
+        assert!(matches!(spec.series[0], SeriesSpec::Onchain { .. }));
+        assert!(matches!(&spec.series[1], SeriesSpec::Coin { label, .. } if label == "EUR/USD"));
+        // only the four pairs exist
+        let Err(AppError::TokenNotFound { query, .. }) = spec_from_prompt(&state, "CHF/USD last 90 days", now).await
+        else {
+            panic!("CHF/USD should be token_not_found");
+        };
+        assert_eq!(query.as_deref(), Some("CHF/USD"));
+        // a bare currency is not a series
+        assert!(matches!(
+            spec_from_prompt(&state, "USD", now).await,
+            Err(AppError::InvalidSpec(_))
+        ));
+        // the stablecoins by name still work, and AUDD still falls back from its dead mint
+        let (spec, warnings) = spec_from_prompt(&state, "$AUDD last 90 days", now).await.expect("audd");
+        assert!(matches!(spec.series[0], SeriesSpec::Coin { .. }) && warnings.len() == 1);
+    }
+
+    #[tokio::test]
+    async fn pair_charts_end_to_end_through_the_routes() {
+        let (state, _) = state_counting_ohlcv().await;
+        let base = spawn_app(state).await;
+        let http = reqwest::Client::new();
+        let get = |path: &str| http.get(format!("{base}{path}")).send();
+
+        let res = http
+            .post(format!("{base}/v1/charts/preview"))
+            .json(&json!({"prompt": "BONK vs EUR/USD last 30 days"}))
+            .send()
+            .await
+            .expect("preview");
+        assert_eq!(res.status(), 200);
+        let body: Value = res.json().await.expect("json");
+        assert_eq!(body["spec"]["title"], "BONK vs EUR/USD");
+        assert_eq!(body["data"]["series"][1]["label"], "EUR/USD");
+        assert!(
+            !body["data"]["series"][1]["candles"]
+                .as_array()
+                .expect("candles")
+                .is_empty()
+        );
+
+        let res = http
+            .post(format!("{base}/v1/charts/preview"))
+            .json(&json!({"prompt": "chf/usd last 90 days"}))
+            .send()
+            .await
+            .expect("preview");
+        assert_eq!(res.status(), 422);
+        let body: Value = res.json().await.expect("json");
+        assert_eq!(
+            (body["error"]["code"].as_str(), body["error"]["query"].as_str()),
+            (Some("token_not_found"), Some("chf/usd"))
+        );
+
+        let found: Value = get("/v1/tokens/search?q=jpy")
+            .await
+            .expect("search")
+            .json()
+            .await
+            .expect("json");
+        assert_eq!(found["results"][0]["label"], "JPY/USD");
+        assert_eq!(found["results"][0]["coingecko_id"], "jpysc");
+        assert_eq!(found["results"][0]["image"], "https://img.test/jpysc.png");
+        let found: Value = get("/v1/tokens/search?q=eu")
+            .await
+            .expect("search")
+            .json()
+            .await
+            .expect("json");
+        assert!(
+            found["results"]
+                .as_array()
+                .expect("results")
+                .iter()
+                .all(|r| r["label"] != "EUR/USD")
+        );
     }
 
     #[tokio::test]

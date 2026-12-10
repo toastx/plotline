@@ -44,6 +44,7 @@ const STEPS = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
 
 export type PlotLine = {
     label: string;
+    image?: string;
     color: string;
     line: LineStyle;
     t: number[];
@@ -66,7 +67,7 @@ export function windowLines(m: Model, from: number): PlotLine[] {
             ? { muted: partsText(s.head), strong: partsText(s.tail), tail: '' }
             : { muted: '', strong: partsText(s.head), tail: partsText(s.tail) };
         const st = styles[i] ?? { color: SERIES_COLORS[2], line: 'dotted' as LineStyle };
-        return { label: l.label, color: st.color, line: st.line, t, c, pct, change: pct[pct.length - 1], price };
+        return { label: l.label, image: l.image, color: st.color, line: st.line, t, c, pct, change: pct[pct.length - 1], price };
     });
 }
 

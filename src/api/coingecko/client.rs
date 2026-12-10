@@ -1,7 +1,7 @@
 //! CoinGecko Analyst/Pro client with a per-entry-TTL response cache (ARCHITECTURE §4.2, §6).
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -183,12 +183,41 @@ impl CoinGecko {
             .filter(|a| !a.is_empty()))
     }
 
-    /// `(name, symbol)` of a Solana token by mint.
-    pub async fn onchain_token(&self, mint: &str) -> Result<(String, String), AppError> {
+    async fn onchain_attributes(&self, mint: &str) -> Result<OnchainTokenAttributes, AppError> {
         let path = format!("/onchain/networks/solana/tokens/{mint}");
         let body = self.get(&path, &[], COIN_TTL).await?;
-        let a = parse::<OnchainToken>(&body)?.data.attributes;
+        Ok(parse::<OnchainToken>(&body)?.data.attributes)
+    }
+
+    /// `(name, symbol)` of a Solana token by mint.
+    pub async fn onchain_token(&self, mint: &str) -> Result<(String, String), AppError> {
+        let a = self.onchain_attributes(mint).await?;
         Ok((a.name, a.symbol))
+    }
+
+    /// Logo of a Solana token by mint. `None` if it has none or the lookup fails.
+    pub async fn onchain_image(&self, mint: &str) -> Option<String> {
+        // CoinGecko answers `missing.png` (not a URL) for tokens without a logo.
+        let image = self.onchain_attributes(mint).await.ok()?.image_url?;
+        image.starts_with("http").then_some(image)
+    }
+
+    /// Logo per coin id for the rows of one cached `/coins/markets` call (`vs_currency=usd` is added).
+    pub async fn market_images(&self, query: &[(&str, String)]) -> Result<HashMap<String, String>, AppError> {
+        let query = [&[("vs_currency", "usd".to_owned())], query].concat();
+        let body = self.get("/coins/markets", &query, COIN_TTL).await?;
+        Ok(parse::<Vec<MarketImage>>(&body)?
+            .into_iter()
+            .filter_map(|m| Some((m.id, m.image?)))
+            .collect())
+    }
+
+    /// Logos of `ids` in one call. Empty if the call fails: a logo is never worth an error.
+    pub async fn coin_images(&self, ids: &[&str]) -> HashMap<String, String> {
+        if ids.is_empty() {
+            return HashMap::new();
+        }
+        self.market_images(&[("ids", ids.join(","))]).await.unwrap_or_default()
     }
 
     /// One page of a wallet's trades in `[from, to]` (at most 30 days apart).
@@ -325,6 +354,8 @@ pub struct SearchCoin {
     pub name: String,
     pub symbol: String,
     pub market_cap_rank: Option<u32>,
+    /// Logo URL; `null` or absent for some coins.
+    pub large: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -350,6 +381,13 @@ struct OnchainTokenData {
 struct OnchainTokenAttributes {
     name: String,
     symbol: String,
+    image_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct MarketImage {
+    id: String,
+    image: Option<String>,
 }
 
 /// Sorts ascending, drops duplicate timestamps and candles that end before `from`.

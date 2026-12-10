@@ -2,8 +2,9 @@
 
 use chrono::{DateTime, Utc};
 use futures::future::try_join_all;
+use sqlx::PgPool;
 
-use super::validate::validate;
+use super::{logos, validate::validate};
 use crate::{
     api::coingecko::{CoinGecko, Fetched, wallet},
     error::AppError,
@@ -14,9 +15,10 @@ use crate::{
 };
 
 /// Validates `spec`, fetches every series (and the wallet overlay) concurrently and assembles
-/// the chart data. `frozen_anchor` replaces the anchor price read from the candles.
+/// the chart data. Logos come from `db` first (see [`logos`]). `frozen_anchor` replaces the anchor price read from the candles.
 pub async fn build(
     cg: &CoinGecko,
+    db: Option<&PgPool>,
     spec: &ChartSpec,
     now: DateTime<Utc>,
     frozen_anchor: Option<f64>,
@@ -49,9 +51,10 @@ pub async fn build(
             None => Ok(None),
         }
     };
-    let (fetched, wallet) = futures::try_join!(series, overlay)?;
+    let images = async { Ok(logos::for_series(cg, db, &spec.series).await) };
+    let (fetched, wallet, images) = futures::try_join!(series, overlay, images)?;
 
-    assemble(spec, fetched, wallet, res, now, frozen_anchor)
+    assemble(spec, fetched, wallet, images, res, now, frozen_anchor)
 }
 
 /// Pure part of [`build`]: anchor, events and stats from already-fetched series.
@@ -59,6 +62,7 @@ fn assemble(
     spec: &ChartSpec,
     fetched: Vec<Fetched>,
     wallet: Option<WalletData>,
+    images: Vec<Option<String>>,
     res: Resolution,
     now: DateTime<Utc>,
     frozen_anchor: Option<f64>,
@@ -83,12 +87,14 @@ fn assemble(
         .series
         .iter()
         .zip(fetched)
-        .map(|(s, f)| SeriesData {
+        .zip(images)
+        .map(|((s, f), image)| SeriesData {
             label: s.label().to_owned(),
             address: match s {
                 SeriesSpec::Onchain { address, .. } => Some(address.clone()),
                 SeriesSpec::Coin { .. } => None,
             },
+            image,
             candles: f.candles,
         })
         .collect();
@@ -215,7 +221,16 @@ mod tests {
             candles: candles(),
             volume_24h: 7.0,
         }];
-        let d = assemble(&spec, f, None, Resolution::Hour, t("1970-01-01T04:00:00Z"), None).unwrap();
+        let d = assemble(
+            &spec,
+            f,
+            None,
+            vec![None],
+            Resolution::Hour,
+            t("1970-01-01T04:00:00Z"),
+            None,
+        )
+        .unwrap();
         assert_eq!(
             d.anchor,
             Some(AnchorData {
@@ -238,14 +253,78 @@ mod tests {
             candles: vec![],
             volume_24h: 7.0,
         }];
-        assert!(assemble(&spec, empty, None, Resolution::Hour, t("1970-01-01T04:00:00Z"), None).is_err());
+        assert!(
+            assemble(
+                &spec,
+                empty,
+                None,
+                vec![None],
+                Resolution::Hour,
+                t("1970-01-01T04:00:00Z"),
+                None
+            )
+            .is_err()
+        );
 
         let f = vec![Fetched {
             candles: candles(),
             volume_24h: 7.0,
         }];
-        let frozen = assemble(&spec, f, None, Resolution::Hour, t("1970-01-01T04:00:00Z"), Some(10.0)).unwrap();
+        let frozen = assemble(
+            &spec,
+            f,
+            None,
+            vec![None],
+            Resolution::Hour,
+            t("1970-01-01T04:00:00Z"),
+            Some(10.0),
+        )
+        .unwrap();
         assert_eq!(frozen.anchor.map(|a| a.price), Some(10.0));
         assert!((frozen.stats.since_anchor_pct.unwrap() - 50.0).abs() < 1e-9);
+    }
+
+    #[tokio::test]
+    async fn built_series_carry_their_logo() {
+        let now = Utc::now();
+        let spec = ChartSpec {
+            v: 1,
+            variant: Variant::Heat,
+            title: "t".into(),
+            series: vec![
+                SeriesSpec::Coin {
+                    id: "ethereum".into(),
+                    label: "ETH".into(),
+                },
+                SeriesSpec::Onchain {
+                    network: "solana".into(),
+                    address: crate::testutil::BONK.into(),
+                    label: "BONK".into(),
+                },
+            ],
+            range: Range {
+                from: now - chrono::Duration::days(3),
+                to: None,
+            },
+            anchor: None,
+            annotations: vec![],
+            wallet: None,
+            theme: Theme::default(),
+            prompt: None,
+            aside: None,
+            aspect: Default::default(),
+        };
+        let cg = crate::testutil::mock_coingecko().await;
+
+        let data = build(&cg, None, &spec, now, None).await.unwrap();
+
+        let images: Vec<_> = data.series.iter().map(|s| s.image.as_deref()).collect();
+        assert_eq!(
+            images,
+            [
+                Some("https://img.test/ethereum.png"),
+                Some("https://img.test/bonk-onchain.png")
+            ]
+        );
     }
 }

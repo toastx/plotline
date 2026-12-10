@@ -3,7 +3,7 @@
 use futures::future::{join_all, try_join_all};
 
 use crate::{
-    api::coingecko::{CoinGecko, SearchCoin},
+    api::coingecko::{CoinGecko, SearchCoin, fx},
     charts::validate::is_solana_address,
     error::AppError,
     types::{SeriesSpec, TokenKind, TokenResult},
@@ -14,6 +14,9 @@ const CANDIDATES: usize = 5;
 /// A resolved series. A coin without a Solana mint silently uses its CEX price.
 pub struct Resolved {
     pub series: SeriesSpec,
+    /// The same token as a CoinGecko coin series, set only when a name (not a pasted mint)
+    /// resolved to an onchain token that also has a coin id. Used if the onchain pool has no data.
+    pub coin_fallback: Option<SeriesSpec>,
 }
 
 /// Search hit -> `onchain` when CoinGecko lists a Solana mint for it, else `coin`.
@@ -31,6 +34,7 @@ async fn to_result(cg: &CoinGecko, coin: &SearchCoin) -> Result<TokenResult, App
         address: mint,
         coingecko_id: Some(coin.id.clone()),
         rank: coin.market_cap_rank,
+        image: coin.large.clone(),
     })
 }
 
@@ -44,6 +48,7 @@ async fn mint_result(cg: &CoinGecko, mint: &str) -> Result<TokenResult, AppError
         address: Some(mint.to_owned()),
         coingecko_id: None,
         rank: None,
+        image: None,
     })
 }
 
@@ -67,7 +72,33 @@ async fn search_inner(cg: &CoinGecko, q: &str) -> Result<Vec<TokenResult>, AppEr
     if is_solana_address(q) {
         return Ok(vec![mint_result(cg, q).await?]);
     }
-    candidates(cg, &cg.search(q).await?).await
+    let (pairs, coins) = tokio::try_join!(fx_results(cg, q), async { candidates(cg, &cg.search(q).await?).await })?;
+    Ok(pairs.into_iter().chain(coins).collect())
+}
+
+/// Currency pairs a query points at, as search results with the stablecoin's image. The image is
+/// one cached `/coins/markets` call for all matches and is left out if that call fails.
+async fn fx_results(cg: &CoinGecko, q: &str) -> Result<Vec<TokenResult>, AppError> {
+    let pairs = fx::search_matches(q);
+    if pairs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let images = cg
+        .coin_images(&pairs.iter().map(|p| p.coin_id).collect::<Vec<_>>())
+        .await;
+    Ok(pairs
+        .into_iter()
+        .map(|p| TokenResult {
+            label: p.label.to_owned(),
+            name: p.name.to_owned(),
+            kind: TokenKind::Coin,
+            network: None,
+            address: None,
+            coingecko_id: Some(p.coin_id.to_owned()),
+            rank: None,
+            image: images.get(p.coin_id).cloned(),
+        })
+        .collect())
 }
 
 /// Resolves one name the user (or the LLM) wrote. A mint skips search; otherwise the top-ranked
@@ -79,9 +110,30 @@ pub async fn resolve(cg: &CoinGecko, name: &str) -> Result<Resolved, AppError> {
 }
 
 async fn resolve_inner(cg: &CoinGecko, q: &str) -> Result<Resolved, AppError> {
+    // A supported pair is its stablecoin, no search and no onchain attempt.
+    if let Some(pair) = fx::parse_pair(q) {
+        return Ok(Resolved {
+            series: SeriesSpec::Coin {
+                id: pair.coin_id.to_owned(),
+                label: pair.label.to_owned(),
+            },
+            coin_fallback: None,
+        });
+    }
+    // Any other `ABC/DEF` is refused as is: no fuzzy matching of currencies.
+    if fx::is_slash_pair(q) {
+        return Err(AppError::TokenNotFound {
+            message: format!("\"{q}\" is not a supported pair, try EUR/USD, JPY/USD, GBP/USD or AUD/USD"),
+            query: Some(q.to_owned()),
+            candidates: Vec::new(),
+        });
+    }
     if is_solana_address(q) {
         let t = mint_result(cg, q).await?;
-        return Ok(Resolved { series: onchain(t) });
+        return Ok(Resolved {
+            series: onchain(t),
+            coin_fallback: None,
+        });
     }
     let coins = cg.search(q).await?;
     let exact = coins
@@ -110,13 +162,18 @@ pub async fn resolve_guess(cg: &CoinGecko, name: &str) -> Result<Option<Resolved
 
 async fn resolved(cg: &CoinGecko, coin: &SearchCoin) -> Result<Resolved, AppError> {
     let t = to_result(cg, coin).await?;
+    let as_coin = SeriesSpec::Coin {
+        id: coin.id.clone(),
+        label: t.label.clone(),
+    };
     Ok(match t.kind {
-        TokenKind::Onchain => Resolved { series: onchain(t) },
+        TokenKind::Onchain => Resolved {
+            series: onchain(t),
+            coin_fallback: Some(as_coin),
+        },
         TokenKind::Coin => Resolved {
-            series: SeriesSpec::Coin {
-                id: coin.id.clone(),
-                label: t.label,
-            },
+            series: as_coin,
+            coin_fallback: None,
         },
     })
 }
@@ -181,6 +238,17 @@ mod tests {
     use crate::testutil::mock_coingecko;
 
     #[tokio::test]
+    async fn search_returns_coin_image() {
+        let cg = mock_coingecko().await;
+
+        let found = search(&cg, "eth").await.expect("search");
+        assert_eq!(
+            found[0].image.as_deref(),
+            Some("https://coin-images.coingecko.com/coins/images/ethereum/large.png")
+        );
+    }
+
+    #[tokio::test]
     async fn resolves_onchain_coin_mint_and_unknown() {
         let cg = mock_coingecko().await;
 
@@ -231,6 +299,69 @@ mod tests {
         let hits = search(&cg, "bonk").await.expect("search");
         assert_eq!(hits[0].rank, Some(160));
         assert!(search(&cg, "  ").await.expect("empty").is_empty());
+    }
+
+    #[tokio::test]
+    async fn pairs_resolve_without_any_network_call() {
+        // nothing listens on port 9: a search or onchain lookup would fail
+        let cg = CoinGecko::new("test-key".into())
+            .expect("client")
+            .with_base_url("http://127.0.0.1:9");
+        for (name, label, id) in [
+            ("EUR/USD", "EUR/USD", "euro-coin"),
+            ("jpyusd", "JPY/USD", "jpysc"),
+            ("$gbp/usd", "GBP/USD", "tokenised-gbp"),
+            ("AUDUSD", "AUD/USD", "novatti-australian-digital-dollar"),
+        ] {
+            let r = resolve(&cg, name).await.expect(name);
+            assert_eq!(
+                r.series,
+                SeriesSpec::Coin {
+                    id: id.into(),
+                    label: label.into()
+                },
+                "{name}"
+            );
+            assert!(r.coin_fallback.is_none());
+        }
+        let Err(AppError::TokenNotFound {
+            query,
+            candidates,
+            message,
+        }) = resolve(&cg, "CHF/USD").await
+        else {
+            panic!("an unknown pair is token_not_found, and needs no network to say so");
+        };
+        assert_eq!(query.as_deref(), Some("CHF/USD"));
+        assert!(candidates.is_empty() && message.contains("EUR/USD"));
+    }
+
+    #[tokio::test]
+    async fn search_lists_matching_pairs_first_with_their_image() {
+        let cg = mock_coingecko().await;
+        for q in ["jpy", "JPY/USD", "jpyusd", "yen", " $jpy "] {
+            let found = search(&cg, q).await.expect(q);
+            let first = &found[0];
+            assert_eq!(
+                (first.label.as_str(), first.name.as_str()),
+                ("JPY/USD", "Japanese Yen / US Dollar"),
+                "{q}"
+            );
+            assert_eq!(first.kind, TokenKind::Coin);
+            assert_eq!(first.coingecko_id.as_deref(), Some("jpysc"));
+            assert_eq!(first.image.as_deref(), Some("https://img.test/jpysc.png"));
+            assert!(first.address.is_none() && first.network.is_none());
+        }
+        let eur = search(&cg, "eurusd").await.expect("eurusd");
+        assert_eq!(eur[0].label, "EUR/USD");
+        // normal results follow the pair
+        let sol = search(&cg, "sol").await.expect("sol");
+        assert!(sol.iter().all(|r| !r.label.contains('/')));
+        // under 3 characters, or the quote side only: no pair
+        for q in ["eu", "us", "usd", "bonk"] {
+            let found = search(&cg, q).await.expect(q);
+            assert!(found.iter().all(|r| !r.label.contains('/')), "{q}");
+        }
     }
 
     #[test]

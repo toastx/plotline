@@ -3,8 +3,11 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { Info, Lock, LockOpen, MoveHorizontal, Repeat2 } from 'lucide-react';
 import { LineChart, walk, type MiniSeries } from '@/components/ui/LineChart';
+import type { AssetPrice } from '@plotline/types';
 import { DemoChart } from './DemoChart';
 import { clamp01, countUp, prefersReducedMotion, useDragMarquee, useScrollFrame } from './fx';
+import { CLASSES, badgeOf, cardsOf, formatChange, formatPrice, splitRows, sparklinePath } from './prices';
+import { usePrices } from './usePrices';
 
 /** Mono eyebrow, display heading and optional lede, revealed on scroll. */
 function Head({ eyebrow, title, lede, aside }: { eyebrow: string; title: string; lede?: string; aside?: ReactNode }) {
@@ -34,42 +37,55 @@ function CountUp({ text, className, style }: { text: string; className?: string;
     return <span ref={ref} className={className} style={style}>{text}</span>;
 }
 
-type AssetClass = 'Crypto' | 'Stock' | 'ETF' | 'Commodity' | 'Forex';
-const TINT: Record<AssetClass, string> = { Crypto: '#AEB8FE', Stock: '#E2DFFE', ETF: '#DFE3FE', Commodity: '#FFD9B0', Forex: '#F1F2F6' };
-const ASSETS: ReadonlyArray<readonly [sym: string, cls: AssetClass]> = [
-    ['BTC', 'Crypto'], ['AAPLx', 'Stock'], ['SPY', 'ETF'], ['XAU', 'Commodity'], ['EUR/USD', 'Forex'],
-    ['SOL', 'Crypto'], ['TSLAx', 'Stock'], ['QQQ', 'ETF'], ['XAG', 'Commodity'], ['USD/JPY', 'Forex'],
-    ['ETH', 'Crypto'], ['NVDAx', 'Stock'], ['IBIT', 'ETF'], ['BONK', 'Crypto'], ['GBP/USD', 'Forex'],
-];
-type Asset = (typeof ASSETS)[number];
-// Columns alternate one tall card and a stacked pair; the row is tripled so it can wrap seamlessly
-const COLUMNS = (() => {
-    const cols: Asset[][] = [];
-    for (let i = 0; i < ASSETS.length; i += cols.at(-1)?.length ?? 0) cols.push(ASSETS.slice(i, i + (cols.length % 2 ? 2 : 1)));
-    return [...cols, ...cols, ...cols];
-})();
+const SKELETON_CARDS = 8;
 
-/** Draggable marquee of supported asset classes. Tiles are lavender placeholders until real art exists. */
+/** The card's 32px circle: the logo, or the tinted letter when there is none or it fails to load. */
+function Badge({ asset, tint }: { asset: AssetPrice; tint: string }) {
+    const [failed, setFailed] = useState(false);
+    const badge = badgeOf(asset, failed);
+    // eslint-disable-next-line @next/next/no-img-element -- remote CoinGecko logo, nothing for next/image to optimise
+    return badge.kind === 'logo' ? <img className="h3-quote-badge" src={badge.src} alt="" onError={() => setFailed(true)} /> : <span className="h3-quote-badge" style={{ background: tint }}>{badge.letter}</span>;
+}
+
+/** One live card: badge, symbol, class, sparkline, price and 24h change. */
+function QuoteCard({ asset }: { asset: AssetPrice }) {
+    const { label, tint } = CLASSES[asset.class];
+    const up = asset.change_24h_pct >= 0;
+    return (
+        <div className="h3-quote">
+            <div className="h3-quote-head">
+                <Badge asset={asset} tint={tint} />
+                <div><b>{asset.symbol}</b><i>{label}</i></div>
+            </div>
+            <svg viewBox="0 0 224 48" height="48" style={{ display: 'block', width: '100%', overflow: 'visible' }} aria-hidden="true">
+                <path d={sparklinePath(asset.sparkline)} fill="none" stroke={up ? '#3E4EC2' : '#B82E52'} strokeWidth="1.5" />
+            </svg>
+            <div className="h3-quote-foot">
+                <span>{formatPrice(asset.price, asset.class)}</span>
+                <b style={{ color: up ? 'var(--positive)' : 'var(--negative)' }}>{formatChange(asset.change_24h_pct)}</b>
+            </div>
+        </div>
+    );
+}
+
+/** Stand-in card until the first prices arrive: shapes only, no numbers. */
+const Skeleton = () => <div className="h3-quote h3-bone" aria-hidden="true"><i /><i /><i /></div>;
+
+/** Two marquee rows of live prices that drift in opposite directions and can be dragged. */
 export function Assets() {
     const track = useRef<HTMLDivElement>(null);
-    const row = useRef<HTMLDivElement>(null);
-    useDragMarquee(track, row);
+    const cards = cardsOf(usePrices());
+    useDragMarquee(track);
+    const rows = cards.length ? splitRows(cards) : [0, 1].map(() => Array.from({ length: SKELETON_CARDS }, () => null));
     return (
         <section id="assets" className="h3-assets">
-            <Head eyebrow="01 / Assets" title="More than crypto." aside={<span className="h3-mono h3-hint"><MoveHorizontal size={14} />Drag to browse</span>} />
-            <div ref={track} data-reveal="" data-enter="track" tabIndex={0} role="region" aria-label="Supported assets. Drag or use the left and right arrow keys." className="h3-track">
-                <div ref={row} className="h3-row">
-                    {COLUMNS.map((col, i) => (
-                        <div key={i} className="h3-col" style={{ width: col.length === 1 ? 220 : 188 }}>
-                            {col.map(([sym, cls]) => (
-                                <div key={sym} className="h3-asset">
-                                    <span className="h3-asset-tag">
-                                        <span style={{ background: TINT[cls] }}>{sym[0]}</span>
-                                        <b>{sym}</b>
-                                        <i>{cls}</i>
-                                    </span>
-                                </div>
-                            ))}
+            <Head eyebrow="01 / Assets" title="One prompt for every market." aside={<span className="h3-mono h3-hint"><MoveHorizontal size={14} />Drag to browse</span>} />
+            <div ref={track} data-reveal="" data-enter="track" tabIndex={0} role="region" aria-label="Live prices. Drag or use the left and right arrow keys." aria-busy={!cards.length} className="h3-track">
+                <div className="h3-rows">
+                    {rows.map((row, r) => (
+                        // Three copies so the row can wrap seamlessly
+                        <div key={r} data-drift="" className="h3-row">
+                            {[0, 1, 2].flatMap(copy => row.map((asset, i) => (asset ? <QuoteCard key={`${copy}${asset.symbol}`} asset={asset} /> : <Skeleton key={`${copy}${i}`} />)))}
                         </div>
                     ))}
                 </div>

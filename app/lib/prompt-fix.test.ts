@@ -17,3 +17,8 @@ test('limitTokens keeps the first three and reports the rest', () => {
     assert.deepEqual(limitTokens('BONK vs WIF vs POPCAT vs JUP since Oct 3', 3), { prompt: 'BONK vs WIF vs POPCAT since Oct 3', extras: ['JUP'] });
     assert.deepEqual(limitTokens('BONK vs WIF', 3), { prompt: 'BONK vs WIF', extras: [] });
 });
+
+test('a forex pair is one token, so two pairs and BONK are not over the cap', () => {
+    assert.deepEqual(tokensIn('EUR/USD vs JPYUSD vs BONK').map(t => t.text), ['EUR/USD', 'JPYUSD', 'BONK']);
+    assert.deepEqual(limitTokens('EUR/USD vs GBP/USD vs BONK since Oct 3', 3), { prompt: 'EUR/USD vs GBP/USD vs BONK since Oct 3', extras: [] });
+});

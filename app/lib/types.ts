@@ -69,7 +69,7 @@ export type Resolution = "15m" | "hour" | "4h" | "day";
  */
 export type Candle = [number, number, number, number, number, number];
 
-export type SeriesData = { label: string, address?: string, candles: Array<Candle>, };
+export type SeriesData = { label: string, address?: string, image?: string, candles: Array<Candle>, };
 
 export type AnchorData = { t: number, price: number, kind: AnchorKind, };
 
@@ -134,11 +134,24 @@ export type TokenKind = "onchain" | "coin";
 /**
  * A resolvable token: `address`/`network` are set for `onchain` results only.
  */
-export type TokenResult = { label: string, name: string, kind: TokenKind, network?: string, address?: string, coingecko_id?: string, rank?: number, };
+export type TokenResult = { label: string, name: string, kind: TokenKind, network?: string, address?: string, coingecko_id?: string, rank?: number, image?: string, };
 
 export type TokenSearchResponse = { results: Array<TokenResult>, };
 
 export type InternalChartResponse = { id: string, spec: ChartSpec, anchor_price: number | null, owner_plan: Plan, created_at: string, };
+
+export type AssetClass = "crypto" | "stock" | "etf" | "forex" | "commodity";
+
+/**
+ * One home-page card. `sparkline` is about 40 USD (or pair) prices, oldest first.
+ */
+export type AssetPrice = { symbol: string, class: AssetClass, price: number, change_24h_pct: number, sparkline: Array<number>, 
+/**
+ * CoinGecko logo; null for the gold and silver cards (commodities).
+ */
+logo_url: string | null, updated_at: string, };
+
+export type PricesResponse = { prices: Array<AssetPrice>, };
 
 export type ApiErrorBody = { code: string, message: string, req_id: string, 
 /**

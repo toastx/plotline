@@ -1,10 +1,16 @@
 //! Test helpers: a mock CoinGecko + LLM server on a random local port, and app builders.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 use axum::{
     Json, Router,
-    extract::{Path, Query},
+    extract::{Path, Query, State},
     http::StatusCode,
     routing::{get, post},
 };
@@ -21,13 +27,18 @@ use crate::{
 };
 
 pub const DEV_USER: &str = "6f1c0a52-1b7e-4a53-9d0e-0a1b2c3d4e5f";
+/// Known to the mock search and token endpoints, but its OHLCV endpoint answers 404.
+pub const NO_POOL_MINT: &str = "AUDDttiEpCydTm7joUMbYddm72jAWXZnCpPZtDoxqBSw";
+/// Same, but its OHLCV endpoint answers with an empty candle list.
+pub const EMPTY_POOL_MINT: &str = "EmptyPoo1Mint11111111111111111111111111111";
 pub const BONK: &str = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
 pub const WALLET: &str = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
 
 type Q = Query<HashMap<String, String>>;
 
 fn coin(id: &str, symbol: &str, name: &str, rank: u32) -> Value {
-    json!({"id": id, "name": name, "api_symbol": id, "symbol": symbol, "market_cap_rank": rank})
+    json!({"id": id, "name": name, "api_symbol": id, "symbol": symbol, "market_cap_rank": rank,
+        "large": format!("https://coin-images.coingecko.com/coins/images/{id}/large.png")})
 }
 
 async fn search(Query(q): Q) -> Json<Value> {
@@ -40,6 +51,8 @@ async fn search(Query(q): Q) -> Json<Value> {
         "wif" => vec![coin("dogwifcoin", "WIF", "dogwifhat", 188)],
         "btc" => vec![coin("bitcoin", "BTC", "Bitcoin", 1)],
         "paxg" => vec![coin("pax-gold", "PAXG", "PAX Gold", 60)],
+        "audd" => vec![coin("novatti-australian-digital-dollar", "AUDD", "Novatti AUD", 900)],
+        "emptyc" => vec![coin("empty-coin", "EMPTYC", "Empty Coin", 950)],
         "sol" => vec![coin("solana", "SOL", "Solana", 7), coin("solv", "SOLV", "Solv", 677)],
         _ => vec![],
     };
@@ -49,22 +62,50 @@ async fn search(Query(q): Q) -> Json<Value> {
 async fn coin_detail(Path(id): Path<String>) -> Json<Value> {
     let platforms = match id.as_str() {
         "bonk" => json!({"solana": BONK, "ethereum": "0x1151"}),
+        "novatti-australian-digital-dollar" => json!({"solana": NO_POOL_MINT}),
+        "empty-coin" => json!({"solana": EMPTY_POOL_MINT}),
         "ethereum" => json!({"": "", "solana": null}),
         _ => json!({}),
     };
     Json(json!({"id": id, "platforms": platforms}))
 }
 
+/// `/coins/markets` reduced to what logos need: an image per requested id (the top two coins
+/// when none are requested).
+async fn markets_images(Query(q): Q) -> Json<Value> {
+    let rows: Vec<Value> = q
+        .get("ids")
+        .map_or("bitcoin,ethereum", String::as_str)
+        .split(',')
+        .map(|id| json!({"id": id, "image": format!("https://img.test/{id}.png")}))
+        .collect();
+    Json(Value::Array(rows))
+}
+
 async fn onchain_token(Path(addr): Path<String>) -> Result<Json<Value>, StatusCode> {
-    if addr != BONK {
-        return Err(StatusCode::NOT_FOUND);
-    }
+    let (name, image) = match addr.as_str() {
+        BONK => ("Bonk", "https://img.test/bonk-onchain.png"),
+        // Like the real API for a token without a logo.
+        NO_POOL_MINT => ("AUDD", "missing.png"),
+        _ => return Err(StatusCode::NOT_FOUND),
+    };
     Ok(Json(json!({"data": {"id": format!("solana_{addr}"), "attributes":
-        {"address": addr, "name": "Bonk", "symbol": "Bonk", "decimals": 5}}})))
+        {"address": addr, "name": name, "symbol": name, "decimals": 5, "image_url": image}}})))
 }
 
 /// 1000 candles ending at `before_timestamp`, newest first, like the real endpoint.
-async fn ohlcv(Path((_, tf)): Path<(String, String)>, Query(q): Q) -> Json<Value> {
+async fn ohlcv(
+    State(hits): State<Arc<AtomicUsize>>,
+    Path((addr, tf)): Path<(String, String)>,
+    Query(q): Q,
+) -> Result<Json<Value>, StatusCode> {
+    hits.fetch_add(1, Ordering::SeqCst);
+    match addr.as_str() {
+        // Like AUDD's real mint: known to CoinGecko, but no pool to chart.
+        NO_POOL_MINT => return Err(StatusCode::NOT_FOUND),
+        EMPTY_POOL_MINT => return Ok(Json(json!({"data": {"attributes": {"ohlcv_list": []}}}))),
+        _ => {}
+    }
     let aggregate: i64 = q.get("aggregate").and_then(|a| a.parse().ok()).unwrap_or(1);
     let unit = match tf.as_str() {
         "minute" => 60,
@@ -79,7 +120,7 @@ async fn ohlcv(Path((_, tf)): Path<(String, String)>, Query(q): Q) -> Json<Value
             json!([end - i * step, p, p + 0.1, p - 0.1, p, 10.0])
         })
         .collect();
-    Json(json!({"data": {"attributes": {"ohlcv_list": list}}}))
+    Ok(Json(json!({"data": {"attributes": {"ohlcv_list": list}}})))
 }
 
 async fn market_chart(Query(q): Q) -> Json<Value> {
@@ -162,9 +203,16 @@ pub async fn serve(app: Router) -> String {
 
 /// Mock CoinGecko (all endpoints) and OpenAI-compatible LLM on one server.
 pub async fn mock_upstreams() -> String {
-    serve(
+    mock_upstreams_counted().await.0
+}
+
+/// Like [`mock_upstreams`], also returning how many OHLCV requests reached the mock.
+pub async fn mock_upstreams_counted() -> (String, Arc<AtomicUsize>) {
+    let ohlcv_hits = Arc::new(AtomicUsize::new(0));
+    let url = serve(
         Router::new()
             .route("/search", get(search))
+            .route("/coins/markets", get(markets_images))
             .route("/coins/{id}", get(coin_detail))
             .route("/coins/{id}/market_chart/range", get(market_chart))
             .route("/onchain/networks/solana/tokens/{addr}", get(onchain_token))
@@ -175,9 +223,11 @@ pub async fn mock_upstreams() -> String {
             .route(
                 "/auth/v1/.well-known/jwks.json",
                 get(|| async { Json(json!({"keys": []})) }),
-            ),
+            )
+            .with_state(ohlcv_hits.clone()),
     )
-    .await
+    .await;
+    (url, ohlcv_hits)
 }
 
 pub async fn mock_coingecko() -> CoinGecko {
@@ -212,6 +262,13 @@ pub async fn state_with(llm: bool, db: Option<PgPool>) -> AppState {
     let base = mock_upstreams().await;
     let cg = CoinGecko::new("test-key".into()).expect("client").with_base_url(&base);
     AppState::new(config(llm.then_some(base)), cg, db).expect("state")
+}
+
+/// App state (no LLM, no database) plus the number of OHLCV requests its mock CoinGecko receives.
+pub async fn state_counting_ohlcv() -> (AppState, Arc<AtomicUsize>) {
+    let (base, hits) = mock_upstreams_counted().await;
+    let cg = CoinGecko::new("test-key".into()).expect("client").with_base_url(&base);
+    (AppState::new(config(None), cg, None).expect("state"), hits)
 }
 
 /// Like [`state_with`] (LLM on, no database) after `tweak(config, mock_base_url)`.
