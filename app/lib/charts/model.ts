@@ -106,6 +106,8 @@ export const thin = (n: number, max: number) => {
 // ---------- model ----------
 export type Line = {
     label: string;
+    /** CoinGecko logo URL, when the API found one. */
+    image?: string;
     t: number[];
     c: number[];   // close price, USD
     y: number[];   // chart-space value: price for one series, % change since the line's first close for several
@@ -144,7 +146,7 @@ export function buildModel(spec: ChartSpec, data: ChartData): Model {
 
     const lines: Line[] = data.series.map(s => {
         const c = s.candles.map(k => k[4]);
-        return { label: s.label, t: s.candles.map(k => k[0]), c, y: c, base: c[0] };
+        return { label: s.label, image: s.image, t: s.candles.map(k => k[0]), c, y: c, base: c[0] };
     });
     const primary = lines[0];
     if (!primary || primary.t.length < 2) throw new RangeError('chart data needs at least 2 candles');

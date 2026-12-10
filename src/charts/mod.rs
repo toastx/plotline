@@ -2,4 +2,5 @@
 
 pub mod builder;
 pub mod handlers;
+pub mod logos;
 pub mod validate;

@@ -1,6 +1,6 @@
 // Browser client for the Rust API: preview and token search work signed out (per-IP limit); /v1/charts and /v1/me need a session.
 import type {
-    ApiError, ChartListResponse, CreateChartRequest, CreateChartResponse, MeResponse, PreviewRequest, PreviewResponse, TokenResult, TokenSearchResponse,
+    ApiError, ChartListResponse, CreateChartRequest, CreateChartResponse, MeResponse, PreviewRequest, PreviewResponse, PricesResponse, TokenResult, TokenSearchResponse,
 } from '@plotline/types';
 import { DEV_AUTH, supabase } from './auth.ts';
 
@@ -74,6 +74,8 @@ export const previewChart = (body: PreviewRequest, signal?: AbortSignal) => call
 export const createChart = (body: CreateChartRequest, signal?: AbortSignal) => call<CreateChartResponse>('/v1/charts', signal, body);
 export const searchTokens = (q: string, signal?: AbortSignal) =>
     call<TokenSearchResponse>(`/v1/tokens/search?q=${encodeURIComponent(q)}`, signal, undefined, true).then(r => r.results);
+/** Live home-page cards. Public: works without a session. */
+export const getPrices = (signal?: AbortSignal) => call<PricesResponse>('/v1/prices', signal, undefined, true);
 export const getMe = (signal?: AbortSignal) => call<MeResponse>('/v1/me', signal);
 export const listCharts = (cursor?: string | null, signal?: AbortSignal) =>
     call<ChartListResponse>(`/v1/charts?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, signal);

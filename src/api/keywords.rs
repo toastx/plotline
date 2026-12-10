@@ -6,7 +6,7 @@
 
 use chrono::{DateTime, Datelike, Duration, Months, NaiveDate, Utc};
 
-use super::llm::LlmSpec;
+use super::{coingecko::fx, llm::LlmSpec};
 use crate::{
     charts::validate::is_solana_address,
     types::{ThemeMode, Variant},
@@ -25,7 +25,7 @@ const STOP_WORDS: &[&str] = &[
     "USD", "EUR", "GBP", "JPY", "DAY", "DAYS", "WEEK", "WEEKS", "MONTH", "MONTHS", "YEAR", "YEARS", "DARK", "LIGHT",
     "HEAT", "REPORT", "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "SEPT", "OCT", "NOV", "DEC",
     "CHART", "WHY", "WHAT", "WHEN", "HOW", "WHO", "SHOW", "ME", "MY", "YOU", "ARE", "WAS", "ALL", "ANY", "CAN", "NOT",
-    "BUT", "ITS", "NOW", "NEW", "GET", "SEE", "HAS", "HAD", "PLEASE", "TODAY",
+    "AUD", "CAD", "CHF", "NZD", "CNY", "BUT", "ITS", "NOW", "NEW", "GET", "SEE", "HAS", "HAD", "PLEASE", "TODAY",
 ];
 
 /// Words with surrounding punctuation removed (`$` kept for tickers).
@@ -160,6 +160,8 @@ fn candidate_names(words: &[&str]) -> Vec<(String, bool)> {
     let mut names: Vec<(String, bool)> = Vec::new();
     let mut add = |name: &str, guess: bool| {
         let name = name.trim_start_matches('$');
+        // `eurusd` and `EUR/USD` are the same series: keep the canonical label.
+        let name = fx::parse_pair(name).map_or(name, |p| p.label);
         match names.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
             Some(existing) => existing.1 &= guess,
             None => names.push((name.to_owned(), guess)),
@@ -169,7 +171,11 @@ fn candidate_names(words: &[&str]) -> Vec<(String, bool)> {
         let c = clean(w);
         let bare = w.trim_matches(|c: char| ",.;:!?".contains(c));
         let parenthesised = bare.starts_with('(') && bare.ends_with(')');
-        if (c.starts_with('$') && c.len() > 1) || is_solana_address(c) {
+        let unprefixed = c.trim_start_matches('$');
+        if fx::parse_pair(unprefixed).is_some() || fx::is_slash_pair(unprefixed) {
+            // A currency pair is one explicit name; an unsupported one (CHF/USD) is refused later.
+            add(unprefixed, false);
+        } else if (c.starts_with('$') && c.len() > 1) || is_solana_address(c) {
             add(c, false);
         } else if matches!(c.to_lowercase().as_str(), "vs" | "versus") {
             // The words on both sides of "vs" are explicit: an unknown one is an error.
@@ -344,6 +350,57 @@ mod tests {
         assert_eq!(tokens("BONK vs WIF since October").len(), 2);
         // never more than MAX_NAMES candidates
         assert_eq!(tokens("AA BB CC DD EE FF GG HH").len(), MAX_NAMES);
+    }
+
+    #[test]
+    fn currency_pairs_in_every_spelling() {
+        let tokens = |p: &str| keyword_spec(p, now()).tokens;
+        for pair in &fx::FX_PAIRS {
+            let compact = pair.label.replace('/', "");
+            for spelling in [
+                pair.label.to_owned(),
+                pair.label.to_lowercase(),
+                compact.clone(),
+                compact.to_lowercase(),
+            ] {
+                for prompt in [
+                    format!("{spelling} last 90 days"),
+                    format!("show {spelling}, dark"),
+                    format!("({spelling})"),
+                ] {
+                    assert_eq!(tokens(&prompt), [pair.label], "{prompt}");
+                    assert!(
+                        keyword_spec(&prompt, now()).guesses.is_empty(),
+                        "{prompt}: pairs are explicit"
+                    );
+                }
+            }
+        }
+        assert_eq!(tokens("BONK vs EUR/USD"), ["BONK", "EUR/USD"]);
+        assert_eq!(tokens("bonk vs eurusd"), ["bonk", "EUR/USD"]);
+        assert_eq!(
+            tokens("$eur/usd and EURUSD"),
+            ["EUR/USD"],
+            "one series, however it is spelled"
+        );
+        let s = keyword_spec("eur/usd vs gbp/usd since Oct 3", now());
+        assert_eq!(s.tokens, ["EUR/USD", "GBP/USD"]);
+        assert_eq!(s.from, Some(at("2026-10-03T00:00:00Z")));
+        assert_eq!(
+            keyword_spec("jpy/usd last 90 days", now()).from,
+            Some(at("2026-09-07T00:00:00Z"))
+        );
+        // an unsupported pair is kept as written so the resolver can refuse it by name
+        assert_eq!(tokens("CHF/USD last 90 days"), ["CHF/USD"]);
+        // no stray currencies out of a pair, and none from the bare words
+        for noise in [
+            "USD",
+            "show USD chart",
+            "EUR and GBP and AUD and JPY",
+            "price in USD since Oct 3",
+        ] {
+            assert!(tokens(noise).is_empty(), "{noise}: {:?}", tokens(noise));
+        }
     }
 
     #[test]

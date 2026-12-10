@@ -1,6 +1,8 @@
 import { useEffect, useRef, type RefObject } from 'react';
 
 export const prefersReducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Gap between marquee cards, which `landing.css` also sets on `.h3-row`. */
+const ROW_GAP = 16;
 export const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
 /** Runs `frame` at most once per animation frame on scroll and resize, once on mount and again after layout settles. */
@@ -83,19 +85,25 @@ export function countUp(el: HTMLElement): () => void {
     return () => { cancelAnimationFrame(raf); el.textContent = text; };
 }
 
-/** Auto-drifting row with drag, inertia and arrow keys. The row holds three identical copies and wraps by one copy's width. */
-export function useDragMarquee(track: RefObject<HTMLElement | null>, row: RefObject<HTMLElement | null>) {
+/**
+ * Auto-drifting rows (`[data-drift]` inside `track`) with drag, inertia and arrow keys. Each row holds three identical
+ * copies and wraps by one copy's width; odd rows run the opposite way.
+ */
+export function useDragMarquee(track: RefObject<HTMLElement | null>) {
     useEffect(() => {
-        const tr = track.current, rw = row.current;
-        if (!tr || !rw) return;
-        const drift = prefersReducedMotion() ? 0 : 0.6;
+        const tr = track.current;
+        if (!tr) return;
+        const rows = [...tr.querySelectorAll<HTMLElement>('[data-drift]')];
+        const drift = prefersReducedMotion() ? 0 : 0.4;
         let x = 0, velocity = 0, startX = 0, lastX = 0, lastT = 0, moved = 0, down = false, dragging = false, raf = 0;
         const tick = () => {
             raf = requestAnimationFrame(tick);
             if (!dragging) { x += velocity - drift; velocity = Math.abs(velocity * 0.975) < 0.01 ? 0 : velocity * 0.975; }
-            const period = (rw.scrollWidth + 12) / 3;
-            if (period > 0) x = ((x % period) - period) % period;
-            rw.style.transform = `translate3d(${x.toFixed(1)}px,0,0)`;
+            rows.forEach((row, i) => {
+                const period = (row.scrollWidth + ROW_GAP) / 3;
+                const at = i % 2 ? -x : x;
+                row.style.transform = `translate3d(${period > 0 ? (((at % period) - period) % period).toFixed(1) : 0}px,0,0)`;
+            });
         };
         const onDown = (e: PointerEvent) => {
             if (e.button) return;
@@ -135,5 +143,5 @@ export function useDragMarquee(track: RefObject<HTMLElement | null>, row: RefObj
             tr.removeEventListener('click', onClick, true);
             tr.removeEventListener('keydown', onKey);
         };
-    }, [track, row]);
+    }, [track]);
 }

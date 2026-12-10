@@ -1,6 +1,7 @@
 'use client';
 // The product chart (embed, share page, builder): the Plotline look on one canvas with wheel zoom, drag pan and a crosshair.
 // Geometry comes from lib/charts/plotline.ts, recomputed per frame for the visible window (series rebased at its left edge).
+import Image from 'next/image';
 import { AlignLeft, ChartSpline, Download, Pencil, Sparkles, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChartData, ChartSpec } from '@plotline/types';
@@ -156,8 +157,8 @@ export default function MultiLayerCanvas({
         const yTicks = nt.t.map(p => ({ top: g.y((p / base - 1) * 100), label: partsText(fmtAxis(p, nt.step)) }));
         const colors = lines.map(l => col(l.color)), main = colors[activeIdx];
         const w = variant === 'report' ? 2.75 : variant === 'heat' ? 2.25 : 2.5;
-        const heat = variant === 'heat' && activeIdx === 0;
-        const thr = g.y(m.anchor ? pctOf(lines[0], m.anchor.price) : 0);
+        const heat = variant === 'heat';
+        const thr = g.y(activeIdx === 0 && m.anchor ? pctOf(lines[0], m.anchor.price) : 0);   // the anchor is priced on the first series; the others split at their range start
         const off = Math.max(0, Math.min(1, (thr - g.top) / (g.bottom - g.top)));
 
         ctx.clearRect(0, 0, W, H);
@@ -184,7 +185,7 @@ export default function MultiLayerCanvas({
         } else if (heat) {
             // Green above the called price (range start without one), amber to red below, hard stop at the reference
             shade.addColorStop(0, mix(pos, 22)); shade.addColorStop(off, mix(pos, 6)); shade.addColorStop(off, mix(neg, 5)); shade.addColorStop(1, mix(neg, 16));
-            const area = new Path2D(g.paths[0]), first = vis[0].t[0], last = vis[0].t[vis[0].t.length - 1];
+            const { t } = vis[activeIdx], area = new Path2D(g.paths[activeIdx]), first = t[0], last = t[t.length - 1];
             area.lineTo(g.x(last), thr); area.lineTo(g.x(first), thr); area.closePath();
             ctx.fillStyle = shade; ctx.fill(area);
         } else {
@@ -314,7 +315,7 @@ export default function MultiLayerCanvas({
                 {lines.map((l, i) => {
                     const body = (
                         <>
-                            <span className="pl-sym"><span className="pl-dot" style={{ background: l.color }} />{l.label}</span>
+                            <span className="pl-sym"><span className="pl-dot" style={{ background: l.color }} />{l.image && <Image src={l.image} alt="" width={16} height={16} unoptimized />}{l.label}</span>
                             <span style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
                                 <span className="pl-price">
                                     <span className="pl-price-dim">{l.price.muted}</span>{l.price.strong}<span className="pl-price-dim">{l.price.tail}</span>

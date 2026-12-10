@@ -1,11 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
 import { Download, MapPin, TrendingUp } from 'lucide-react';
+import { LOGOS } from '@/lib/logos';
 
 type Token = { sym: string; seed: number; end: number; vol: number; jump: number; base: number };
 type Dataset = { title: string; subtitle: string; start: [year: number, month: number, day: number]; days: number; note?: { day: number; label: string }; tokens: Token[] };
 export type DatasetKey = 'bonk-wif' | 'popcat' | 'bonk-sol';
+
 
 // Mock data only: the home page never calls the API
 const DATASETS: Record<DatasetKey, Dataset> = {
@@ -94,7 +97,7 @@ export function DemoChart({ dataset, shared, plotHeight, chrome = true }: { data
                         const p = splitPrice(s.base * (1 + s.values[n - 1] / 100));
                         return (
                             <div key={s.sym}>
-                                <span className="dc-sym"><span style={{ background: COLORS[i] }} />{s.sym}</span>
+                                <span className="dc-sym"><span style={{ background: COLORS[i] }} />{LOGOS[s.sym] && <Image src={LOGOS[s.sym]} alt="" width={16} height={16} />}{s.sym}</span>
                                 <span className="dc-price">
                                     <span className="dc-big"><span className="dc-faint">{p.muted}</span>{p.strong}<span className="dc-faint">{p.tail}</span></span>
                                     <span className="dc-chg">{fmtPct(s.values[n - 1])}{shared && i === 0 ? ' since shared' : ''}</span>
