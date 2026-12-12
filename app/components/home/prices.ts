@@ -3,7 +3,7 @@ import type { AssetClass, AssetPrice } from '@plotline/types';
 /** Card label and badge tint per asset class. */
 export const CLASSES: Record<AssetClass, { label: string; tint: string }> = {
     crypto: { label: 'Crypto', tint: '#DFE3FE' },
-    stock: { label: 'Stock', tint: '#F5F2FF' },
+    stock: { label: 'xStock', tint: '#F5F2FF' },
     etf: { label: 'ETF', tint: '#E3E6F5' },
     commodity: { label: 'Commodity', tint: '#FFE7CC' },
     forex: { label: 'Forex', tint: '#F1F2F6' },

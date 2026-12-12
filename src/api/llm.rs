@@ -222,6 +222,10 @@ mod tests {
         assert!(prompt.contains("one of heat, hairline, report,"));
         let s: LlmSpec = serde_json::from_str(r#"{"tokens":["BONK"],"variant":"report"}"#).expect("spec");
         assert_eq!(s.variant, Some(Variant::Report));
+        // Strict mode: every property is required, and chart kind is not the LLM's to set.
+        let props = schema["properties"].as_object().expect("properties");
+        assert_eq!(schema["required"].as_array().expect("required").len(), props.len());
+        assert!(!props.contains_key("kind"));
     }
 
     #[test]

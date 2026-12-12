@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use futures::future::try_join_all;
 use moka::{Expiry, future::Cache};
 use serde::Deserialize;
 use serde_json::Value;
@@ -21,7 +22,9 @@ const COIN_TTL: Duration = Duration::from_secs(3_600);
 const WALLET_TTL: Duration = Duration::from_secs(60);
 const MAX_PAGES: usize = 8;
 const MAX_CANDLES: i64 = 3_000;
-const HOURLY_CHUNK_SECS: i64 = 100 * 86_400;
+/// `/ohlc/range` allows at most 31 days of hourly or 180 days of daily candles per request.
+const HOURLY_CHUNK_SECS: i64 = 31 * 86_400;
+const DAILY_CHUNK_SECS: i64 = 180 * 86_400;
 
 impl Resolution {
     /// Candle width in seconds.
@@ -40,6 +43,15 @@ impl Resolution {
             .into_iter()
             .find(|r| span_secs / r.secs() <= MAX_CANDLES)
             .unwrap_or(Self::Day)
+    }
+
+    /// Resolution of CEX coin candles: hourly while that stays within [`MAX_CANDLES`], else daily.
+    pub fn pick_coin(span_secs: i64) -> Self {
+        if span_secs / Self::Hour.secs() <= MAX_CANDLES {
+            Self::Hour
+        } else {
+            Self::Day
+        }
     }
 
     /// OHLCV `(timeframe, aggregate)` path/query parameters.
@@ -77,9 +89,6 @@ impl Expiry<String, Entry> for PerEntryTtl {
         Some(v.ttl)
     }
 }
-
-/// `(unix seconds, value)` samples.
-type Points = Vec<(i64, f64)>;
 
 /// A fetched series with the 24h volume ending at its last candle (see [`Stats`]).
 ///
@@ -202,11 +211,18 @@ impl CoinGecko {
         image.starts_with("http").then_some(image)
     }
 
-    /// Logo per coin id for the rows of one cached `/coins/markets` call (`vs_currency=usd` is added).
-    pub async fn market_images(&self, query: &[(&str, String)]) -> Result<HashMap<String, String>, AppError> {
+    /// Rows of one cached `/coins/markets` call (`vs_currency=usd` is added).
+    async fn market_rows(&self, query: &[(&str, String)]) -> Result<Vec<MarketRow>, AppError> {
         let query = [&[("vs_currency", "usd".to_owned())], query].concat();
         let body = self.get("/coins/markets", &query, COIN_TTL).await?;
-        Ok(parse::<Vec<MarketImage>>(&body)?
+        parse(&body)
+    }
+
+    /// Logo per coin id for the rows of one cached `/coins/markets` call.
+    pub async fn market_images(&self, query: &[(&str, String)]) -> Result<HashMap<String, String>, AppError> {
+        Ok(self
+            .market_rows(query)
+            .await?
             .into_iter()
             .filter_map(|m| Some((m.id, m.image?)))
             .collect())
@@ -218,6 +234,16 @@ impl CoinGecko {
             return HashMap::new();
         }
         self.market_images(&[("ids", ids.join(","))]).await.unwrap_or_default()
+    }
+
+    /// 24h USD volume per coin id from the same cached call as [`Self::coin_images`] (same `ids`,
+    /// so a chart costs one `/coins/markets` request). Empty if the call fails.
+    pub async fn coin_volumes(&self, ids: &[&str]) -> HashMap<String, f64> {
+        if ids.is_empty() {
+            return HashMap::new();
+        }
+        let rows = self.market_rows(&[("ids", ids.join(","))]).await.unwrap_or_default();
+        rows.into_iter().filter_map(|m| Some((m.id, m.total_volume?))).collect()
     }
 
     /// One page of a wallet's trades in `[from, to]` (at most 30 days apart).
@@ -299,7 +325,8 @@ impl CoinGecko {
         })
     }
 
-    /// CEX coin series from `market_chart/range`, bucketed into `res` candles.
+    /// CEX coin candles from `ohlc/range` (hourly or daily per `res`), chunked to the API limits.
+    /// The endpoint has no volume, so `v` and `volume_24h` are 0 (the builder fills `volume_24h` from [`Self::coin_volumes`]).
     pub async fn coin_candles(
         &self,
         id: &str,
@@ -308,34 +335,29 @@ impl CoinGecko {
         res: Resolution,
         now: i64,
     ) -> Result<Fetched, AppError> {
-        let path = format!("/coins/{id}/market_chart/range");
-        // Hourly data is capped at 100 days per request; daily has no such cap.
-        let (interval, chunk) = if res == Resolution::Day {
-            ("daily", to - from)
-        } else {
-            ("hourly", HOURLY_CHUNK_SECS)
+        let path = format!("/coins/{id}/ohlc/range");
+        let (interval, chunk) = match res {
+            Resolution::Day => ("daily", DAILY_CHUNK_SECS),
+            _ => ("hourly", HOURLY_CHUNK_SECS),
         };
-        let (mut prices, mut volumes) = (Vec::new(), Vec::new());
-        let mut start = from;
-        while start < to {
+        let pages = (from..to).step_by(chunk as usize).map(|start| {
             let end = (start + chunk).min(to);
             let query = [
-                ("vs_currency", "usd".to_string()),
+                ("vs_currency", "usd".to_owned()),
                 ("from", start.to_string()),
                 ("to", end.to_string()),
-                ("interval", interval.to_string()),
+                ("interval", interval.to_owned()),
             ];
-            let body = self.get(&path, &query, ttl(end, now, res)).await?;
-            let (p, v) = parse_market_chart(&body)?;
-            prices.extend(p);
-            volumes.extend(v);
-            start = end;
-        }
-        // total_volumes is a rolling 24h total, so only its newest sample is meaningful.
-        let volume_24h = volumes.into_iter().max_by_key(|v| v.0).map_or(0.0, |v| v.1);
+            let path = &path;
+            async move {
+                let body = self.get(path, &query, ttl(end, now, res)).await?;
+                parse_ohlc(&body)
+            }
+        });
+        let all = try_join_all(pages).await?.concat();
         Ok(Fetched {
-            candles: finish(bucket(prices, res), from, res),
-            volume_24h,
+            candles: finish(all, from, res),
+            volume_24h: 0.0,
         })
     }
 }
@@ -385,9 +407,10 @@ struct OnchainTokenAttributes {
 }
 
 #[derive(Deserialize)]
-struct MarketImage {
+struct MarketRow {
     id: String,
     image: Option<String>,
+    total_volume: Option<f64>,
 }
 
 /// Sorts ascending, drops duplicate timestamps and candles that end before `from`.
@@ -425,20 +448,12 @@ pub fn parse_ohlcv(body: &Value) -> Result<Vec<Candle>, AppError> {
         .collect())
 }
 
-#[derive(Deserialize)]
-struct MarketChart {
-    prices: Vec<(f64, f64)>,
-    total_volumes: Vec<(f64, f64)>,
-}
-
-/// Parses `prices` and `total_volumes` as `(unix seconds, value)` pairs (the API sends ms).
-pub fn parse_market_chart(body: &Value) -> Result<(Points, Points), AppError> {
-    let r = MarketChart::deserialize(body).map_err(|e| {
-        tracing::error!(error = %e, "unexpected market_chart response shape");
-        AppError::UpstreamUnavailable("CoinGecko sent an unexpected response".into())
-    })?;
-    let secs = |v: Vec<(f64, f64)>| v.into_iter().map(|(t, x)| ((t / 1000.0) as i64, x)).collect();
-    Ok((secs(r.prices), secs(r.total_volumes)))
+/// Parses `/ohlc/range` rows `[ms, o, h, l, c]` into candles with `v = 0`.
+fn parse_ohlc(body: &Value) -> Result<Vec<Candle>, AppError> {
+    Ok(parse::<Vec<(f64, f64, f64, f64, f64)>>(body)?
+        .into_iter()
+        .map(|(t, o, h, l, c)| Candle((t / 1000.0) as i64, o, h, l, c, 0.0))
+        .collect())
 }
 
 /// Sum of the volume of the candles in the 24h that end with the last candle. Needs ascending,
@@ -448,25 +463,6 @@ pub fn trailing_volume(candles: &[Candle]) -> f64 {
         return 0.0;
     };
     candles.iter().filter(|c| c.0 > last.0 - 86_400).map(|c| c.5).sum()
-}
-
-/// Buckets price points into OHLC candles with `v = 0`: market_chart only has a rolling 24h
-/// volume, which cannot be split per candle. Empty buckets are skipped.
-pub fn bucket(mut prices: Vec<(i64, f64)>, res: Resolution) -> Vec<Candle> {
-    let step = res.secs();
-    prices.sort_by_key(|p| p.0);
-    let mut out: BTreeMap<i64, Candle> = BTreeMap::new();
-    for (t, p) in prices {
-        let start = t - t % step;
-        out.entry(start)
-            .and_modify(|c| {
-                c.2 = c.2.max(p);
-                c.3 = c.3.min(p);
-                c.4 = p;
-            })
-            .or_insert(Candle(start, p, p, p, p, 0.0));
-    }
-    out.into_values().collect()
 }
 
 #[cfg(test)]
@@ -515,37 +511,37 @@ mod tests {
     }
 
     #[test]
-    fn buckets_market_chart_fixture() {
-        let body: Value = serde_json::from_str(include_str!("../../../fixtures/market_chart.json")).unwrap();
-        let (p, v) = parse_market_chart(&body).unwrap();
-        assert_eq!(p[0].0, 3_600);
-        assert_eq!(v.iter().map(|x| x.0).max(), Some(21_600));
-        let c = bucket(p, Resolution::H4);
-        // points at 1h,2h,3h fall in bucket 0; 5h,6h in bucket 14400; 13h in 4*14400.
-        // Volume is never per-candle for coins.
+    fn picks_coin_resolution() {
+        let d = 86_400;
+        assert_eq!(Resolution::pick_coin(125 * d), Resolution::Hour);
+        assert_eq!(Resolution::pick_coin(126 * d), Resolution::Day);
+    }
+
+    #[test]
+    fn parses_ohlc_fixture_with_zero_volume() {
+        let body: Value = serde_json::from_str(include_str!("../../../fixtures/ohlc.json")).unwrap();
         assert_eq!(
-            c,
+            parse_ohlc(&body).unwrap(),
             vec![
-                Candle(0, 10.0, 12.0, 9.0, 11.0, 0.0),
-                Candle(14_400, 11.5, 13.0, 11.5, 13.0, 0.0),
-                Candle(43_200, 8.0, 8.0, 8.0, 8.0, 0.0),
+                Candle(1_796_673_600, 47491.0, 47813.0, 47444.0, 47645.0, 0.0),
+                Candle(1_796_677_200, 47644.0, 47787.0, 47496.0, 47645.0, 0.0),
             ]
         );
-        let hourly = bucket(vec![(3_700, 1.0), (3_900, 2.0)], Resolution::Hour);
-        assert_eq!(hourly, vec![Candle(3_600, 1.0, 2.0, 1.0, 2.0, 0.0)]);
+        assert!(parse_ohlc(&serde_json::json!({"prices": []})).is_err());
     }
 
     #[tokio::test]
-    async fn coin_series_has_no_candle_volume_and_uses_the_newest_rolling_sample() {
+    async fn coin_candles_chunk_to_the_api_limits_and_merge() {
         let cg = crate::testutil::mock_coingecko().await;
-        // range ends in the past: volume_24h is the rolling total at the end of the range
-        let f = cg
-            .coin_candles("bonk", 0, 10 * 3_600, Resolution::Hour, 1_800_000_000)
-            .await
-            .expect("coin candles");
-        assert_eq!(f.candles.len(), 10);
-        assert!(f.candles.iter().all(|c| c.5 == 0.0));
-        assert_eq!(f.volume_24h, 109.0);
+        let (d, now) = (86_400, 1_800_000_000);
+        // 40 hourly days: the mock rejects >31 days, so this needs 2 chunks sharing a boundary candle.
+        let h = cg.coin_candles("bonk", 0, 40 * d, Resolution::Hour, now).await.unwrap();
+        assert_eq!(h.candles.len(), 40 * 24 + 1);
+        assert!(h.candles.windows(2).all(|w| w[1].0 - w[0].0 == 3_600));
+        assert!(h.candles.iter().all(|c| c.5 == 0.0 && c.1 != c.4));
+        assert_eq!(h.volume_24h, 0.0);
+        let day = cg.coin_candles("bonk", 0, 400 * d, Resolution::Day, now).await.unwrap();
+        assert_eq!(day.candles.len(), 401);
     }
 
     #[test]

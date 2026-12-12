@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { buildModel } from './model.ts';
-import { geometry, hoverAt, overlays, rangeFrom, resolveSeriesColors, resolveSeriesStyles, timeAt, tooltipPos, visibleRanges, windowLines } from './plotline.ts';
+import { anchorLevel, bucket, candleGeometry, geometry, hoverAt, lineRefs, overlays, rangeFrom, resolveSeriesColors, resolveSeriesStyles, timeAt, tooltipPos, visibleRanges, windowLines } from './plotline.ts';
 
 const day = 86400, t0 = Date.UTC(2026, 8, 1) / 1000;
 const candles = (n: number, f: (i: number) => number) => Array.from({ length: n }, (_, i) => [t0 + i * day, f(i), f(i), f(i), f(i), 1] as [number, number, number, number, number, number]);
@@ -135,4 +135,52 @@ test('each series keeps its own logo through the window', () => {
     const withImage = { ...(data as object), series: [{ label: 'A', image: 'https://img.test/a.png', candles: candles(30, i => 1 + i) }, { label: 'B', candles: candles(30, i => 2 + i) }] } as never;
     const lines = windowLines(buildModel(spec, withImage), t0);
     assert.deepEqual(lines.map(l => l.image), ['https://img.test/a.png', undefined]);
+});
+
+type C = [number, number, number, number, number, number];
+const ohlcv = (rows: [o: number, h: number, l: number, c: number, v: number][]): C[] => rows.map((r, i) => [t0 + i * day, ...r]);
+const candleLine = (rows: C[]) => windowLines(buildModel(spec, { ...(data as object), series: [{ label: 'A', candles: rows }] } as never), t0)[0];
+
+test('a candle is a wick over [low, high] with a body between open and close', () => {
+    const line = candleLine(ohlcv([[1, 3, 0.5, 2, 10], [2, 3, 1, 1.5, 10], [2, 2.5, 1.5, 2, 10]]));
+    const g = candleGeometry(line, t0, t0 + 2 * day, 800, 360, day);
+    const [up, down, doji] = g.bars;
+    assert.equal(up.up, true);
+    assert.equal(down.up, false);
+    assert.ok(up.wick[0] < up.body[0] && up.body[1] < up.wick[1]);          // higher price, smaller y
+    assert.ok(up.wick[0] >= g.top && up.wick[1] <= g.bottom);
+    assert.ok(Math.abs(up.body[1] - up.body[0] - (up.wick[1] - up.wick[0]) * (1 / 2.5)) < 1e-9);   // body 1..2 of a wick 0.5..3
+    assert.ok(up.body[0] < down.body[1] && down.body[0] < up.body[1]);       // 1..2 and 1.5..2 overlap
+    assert.equal(doji.body[1] - doji.body[0], 1);                            // flat candles stay one pixel tall
+    assert.ok(g.bars[0].x > g.l && g.bars[2].x < g.r);                       // half a slot of room at both ends
+});
+
+test('candles fill the whole plot height', () => {
+    const g = candleGeometry(candleLine(ohlcv([[1, 2, 1, 2, 100], [2, 3, 2, 3, 50]])), t0, t0 + day, 800, 360, day);
+    const ys = g.bars.flatMap(b => b.wick);
+    assert.ok(Math.min(...ys) >= g.top && Math.max(...ys) <= g.bottom);
+    assert.ok(g.bottom - Math.max(...ys) < (g.bottom - g.top) * 0.1);       // the lowest wick sits near the bottom of the plot, no panel under it
+});
+
+test('dense candles merge on a fixed index grid', () => {
+    const k = ohlcv(Array.from({ length: 10 }, (_, i) => [i, i + 2, i - 1, i + 1, 1] as [number, number, number, number, number]));
+    const g = bucket(k, 0, 4);
+    assert.deepEqual(g.map(c => c[0]), [t0, t0 + 4 * day, t0 + 8 * day]);
+    assert.deepEqual(g[1].slice(1), [4, 9, 3, 8, 4]);                        // open of the first, high max, low min, close of the last, volume sum
+    assert.deepEqual(bucket(k.slice(2), 2, 4).map(c => c[5]), [2, 4, 2]);    // a slice starting at index 2 keeps the same groups
+    const wide = candleLine(ohlcv(Array.from({ length: 1000 }, (_, i) => [1 + i, 2 + i, i, 1 + i, 1] as [number, number, number, number, number])));
+    assert.ok(candleGeometry(wide, t0, t0 + 999 * day, 800, 360, day).bars.length <= (800 - 52 - 12) / 4 + 1);
+});
+
+test('the kind defaults by series count and the area kind carries the anchor level', () => {
+    assert.equal(buildModel(spec, data).kind, 'pct');
+    const one = { ...(data as object), series: [{ label: 'A', candles: candles(30, i => 1 + i * 0.1) }], anchor: { t: t0 + 5 * day, price: 1.5, kind: 'called' } } as never;
+    const m = buildModel(spec, one), lines = windowLines(m, m.t0);
+    assert.equal(m.kind, 'area');
+    const level = anchorLevel(m, lines);
+    assert.ok(level && Math.abs(level.v - 50) < 1e-9 && level.label === 'Shared $1.50');
+    assert.deepEqual(lineRefs(m, lines), [level.v]);
+    const forced = buildModel({ ...(spec as object), theme: { ...(spec as { theme: object }).theme, kind: 'pct' } } as never, { ...(one as object) } as never);
+    assert.equal(anchorLevel(forced, windowLines(forced, forced.t0)), undefined);
+    assert.equal(buildModel({ ...(spec as object), theme: { ...(spec as { theme: object }).theme, kind: 'candles' } } as never, { ...(one as object) } as never).kind, 'candles');
 });

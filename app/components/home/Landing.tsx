@@ -131,7 +131,7 @@ export default function Landing({ onSubmit, leaving = false, entering = false, f
                 <div className="h3-hero-body">
                     <div className="lnd-fade h3-stack" style={{ alignItems: 'center', gap: 0 }}>
                         <a {...intro(1)} href="#assets" className="h3-chip">
-                            Now charting stocks, ETFs, commodities and forex
+                            Now charting tokenised stocks, ETFs, commodities and forex
                             <span><ArrowRight size={12} /></span>
                         </a>
                         <h1 className="h3-h1">

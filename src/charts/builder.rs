@@ -29,13 +29,12 @@ pub async fn build(
         spec.range.to.unwrap_or(now).timestamp(),
         now.timestamp(),
     );
-    // CEX coins only have hourly samples (5m is Enterprise-only); finer candles would be mostly empty.
-    let floor = if spec.series.iter().any(|s| matches!(s, SeriesSpec::Coin { .. })) {
-        Resolution::Hour
+    // CEX coin candles are hourly or daily only (5m is Enterprise-only), and all series share one resolution.
+    let res = if spec.series.iter().any(|s| matches!(s, SeriesSpec::Coin { .. })) {
+        Resolution::pick_coin(to - from)
     } else {
-        Resolution::M15
+        Resolution::pick(to - from)
     };
-    let res = Resolution::pick(to - from).max(floor);
 
     let series = try_join_all(spec.series.iter().map(|s| async move {
         match s {
@@ -52,7 +51,20 @@ pub async fn build(
         }
     };
     let images = async { Ok(logos::for_series(cg, db, &spec.series).await) };
-    let (fetched, wallet, images) = futures::try_join!(series, overlay, images)?;
+    // Same `ids` as the logo lookup, so the cached `/coins/markets` call serves both.
+    let coin_ids: Vec<&str> = spec
+        .series
+        .iter()
+        .filter_map(|s| match s {
+            SeriesSpec::Coin { id, .. } => Some(id.as_str()),
+            SeriesSpec::Onchain { .. } => None,
+        })
+        .collect();
+    let volumes = async { Ok(cg.coin_volumes(&coin_ids).await) };
+    let (mut fetched, wallet, images, volumes) = futures::try_join!(series, overlay, images, volumes)?;
+    if let (Some(SeriesSpec::Coin { id, .. }), Some(first)) = (spec.series.first(), fetched.first_mut()) {
+        first.volume_24h = volumes.get(id).copied().unwrap_or_default();
+    }
 
     assemble(spec, fetched, wallet, images, res, now, frozen_anchor)
 }
@@ -326,5 +338,8 @@ mod tests {
                 Some("https://img.test/bonk-onchain.png")
             ]
         );
+        // Coin primary: 24h volume from /coins/markets, candle volume stays 0.
+        assert_eq!(data.stats.volume_24h, 5_000.0);
+        assert!(data.series[0].candles.iter().all(|c| c.5 == 0.0));
     }
 }

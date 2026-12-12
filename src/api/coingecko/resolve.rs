@@ -3,7 +3,10 @@
 use futures::future::{join_all, try_join_all};
 
 use crate::{
-    api::coingecko::{CoinGecko, SearchCoin, fx},
+    api::{
+        coingecko::{CoinGecko, SearchCoin, fx},
+        prices::{xstock_coin_id, xstock_symbol},
+    },
     charts::validate::is_solana_address,
     error::AppError,
     types::{SeriesSpec, TokenKind, TokenResult},
@@ -19,11 +22,16 @@ pub struct Resolved {
     pub coin_fallback: Option<SeriesSpec>,
 }
 
-/// Search hit -> `onchain` when CoinGecko lists a Solana mint for it, else `coin`.
+/// Search hit -> `onchain` when CoinGecko lists a Solana mint for it, else `coin`. An xStock is
+/// always its coin, labelled like its card (`TSLAx`): its Solana mint would make it a memecoin.
 async fn to_result(cg: &CoinGecko, coin: &SearchCoin) -> Result<TokenResult, AppError> {
-    let mint = cg.solana_mint(&coin.id).await?;
+    let xstock = xstock_symbol(&coin.id);
+    let mint = match xstock {
+        Some(_) => None,
+        None => cg.solana_mint(&coin.id).await?,
+    };
     Ok(TokenResult {
-        label: coin.symbol.to_uppercase(),
+        label: xstock.map_or_else(|| coin.symbol.to_uppercase(), str::to_owned),
         name: coin.name.clone(),
         kind: if mint.is_some() {
             TokenKind::Onchain
@@ -101,6 +109,15 @@ async fn fx_results(cg: &CoinGecko, q: &str) -> Result<Vec<TokenResult>, AppErro
         .collect())
 }
 
+/// An xStock ticker (`TSLAx`) is its CoinGecko coin, labelled as typed. Generic search would pick
+/// its Solana mint as an onchain token instead, and never needs to run for these.
+fn xstock(q: &str) -> Option<SeriesSpec> {
+    Some(SeriesSpec::Coin {
+        id: xstock_coin_id(q)?.to_owned(),
+        label: q.to_owned(),
+    })
+}
+
 /// Resolves one name the user (or the LLM) wrote. A mint skips search; otherwise the top-ranked
 /// coin whose symbol, name or id matches exactly wins. No exact match is `token_not_found`
 /// with the closest candidates, because guessing the wrong token is worse than asking.
@@ -128,6 +145,12 @@ async fn resolve_inner(cg: &CoinGecko, q: &str) -> Result<Resolved, AppError> {
             candidates: Vec::new(),
         });
     }
+    if let Some(series) = xstock(q) {
+        return Ok(Resolved {
+            series,
+            coin_fallback: None,
+        });
+    }
     if is_solana_address(q) {
         let t = mint_result(cg, q).await?;
         return Ok(Resolved {
@@ -153,6 +176,12 @@ async fn resolve_inner(cg: &CoinGecko, q: &str) -> Result<Resolved, AppError> {
 /// counts, anything else is `None` (not an error).
 pub async fn resolve_guess(cg: &CoinGecko, name: &str) -> Result<Option<Resolved>, AppError> {
     let q = name.trim();
+    if let Some(series) = xstock(q) {
+        return Ok(Some(Resolved {
+            series,
+            coin_fallback: None,
+        }));
+    }
     let coins = cg.search(q).await?;
     match coins.iter().find(|c| c.symbol.eq_ignore_ascii_case(q)) {
         Some(coin) => resolved(cg, coin).await.map(Some),
@@ -246,6 +275,82 @@ mod tests {
             found[0].image.as_deref(),
             Some("https://coin-images.coingecko.com/coins/images/ethereum/large.png")
         );
+    }
+
+    /// A client that fails every request: resolving an xStock must not reach CoinGecko at all.
+    fn offline() -> CoinGecko {
+        CoinGecko::new("k".into())
+            .expect("client")
+            .with_base_url("http://127.0.0.1:1")
+    }
+
+    #[tokio::test]
+    async fn xstock_tickers_resolve_to_their_coin_without_a_search() {
+        let cases = [
+            ("TSLAx", "tesla-xstock"),
+            ("NVDAx", "nvidia-xstock"),
+            ("AAPLx", "apple-xstock"),
+            ("MSFTx", "microsoft-xstock"),
+            ("METAx", "meta-xstock"),
+            ("SPYx", "sp500-xstock"),
+            ("QQQx", "nasdaq-xstock"),
+            ("GLDx", "gold-xstock"),
+            ("VTIx", "vanguard-xstock"),
+        ];
+        for (ticker, id) in cases {
+            for typed in [ticker.to_owned(), ticker.to_lowercase(), format!("${ticker}")] {
+                let r = resolve(&offline(), &typed).await.expect(&typed);
+                let label = typed.trim_start_matches('$');
+                assert_eq!(
+                    r.series,
+                    SeriesSpec::Coin {
+                        id: id.into(),
+                        label: label.into()
+                    },
+                    "{typed}"
+                );
+                assert!(r.coin_fallback.is_none());
+            }
+            let guess = resolve_guess(&offline(), &ticker.to_uppercase()).await.expect("guess");
+            let guessed = guess.expect("an xStock is never a miss").series;
+            assert!(matches!(&guessed, SeriesSpec::Coin { id: got, .. } if got == id));
+        }
+    }
+
+    #[tokio::test]
+    async fn xstock_candidates_are_coins_not_their_solana_mint() {
+        // The mock lists a Solana mint for tesla-xstock, as CoinGecko does.
+        let cg = mock_coingecko().await;
+
+        let found = search(&cg, "tslax").await.expect("search");
+        assert_eq!(found[0].kind, TokenKind::Coin);
+        assert_eq!(found[0].label, "TSLAx");
+        assert_eq!(found[0].coingecko_id.as_deref(), Some("tesla-xstock"));
+        assert_eq!((found[0].network.as_deref(), found[0].address.as_deref()), (None, None));
+
+        // Resolved by its full name instead of the ticker: same series.
+        let by_name = resolve(&cg, "Tesla xStock").await.expect("by name");
+        assert_eq!(
+            by_name.series,
+            SeriesSpec::Coin {
+                id: "tesla-xstock".into(),
+                label: "TSLAx".into()
+            }
+        );
+        assert!(by_name.coin_fallback.is_none());
+    }
+
+    #[tokio::test]
+    async fn plain_tickers_still_go_through_search() {
+        let cg = mock_coingecko().await;
+
+        // Not xStock tickers: unchanged behaviour (a memecoin stays onchain, no match is an error).
+        let bonk = resolve(&cg, "BONK").await.expect("bonk");
+        assert!(matches!(&bonk.series, SeriesSpec::Onchain { label, .. } if label == "BONK"));
+        assert!(matches!(
+            resolve(&cg, "TSLA").await,
+            Err(AppError::TokenNotFound { .. })
+        ));
     }
 
     #[tokio::test]

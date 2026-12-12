@@ -6,3 +6,4 @@ pub mod llm;
 pub mod preview;
 pub mod prices;
 pub mod routes;
+pub mod stats;
