@@ -47,15 +47,17 @@ export function PromptInput({ value, onChange, onSubmit, tickers = [], marks = [
     );
 }
 
-export function SegmentedControl<T extends string>({ options, value, onChange, fullWidth, style }: {
+export function SegmentedControl<T extends string>({ options, value, onChange, fullWidth, size, style }: {
     options: (T | { value: T; label: ReactNode })[];
     value: T;
     onChange?: (v: T) => void;
     fullWidth?: boolean;
+    /** `sm`: the compact 32px control of the builder. */
+    size?: 'sm';
     style?: CSSProperties;
 }) {
     return (
-        <div role="radiogroup" className="ui-seg" data-full={fullWidth || undefined} style={style}>
+        <div role="radiogroup" className="ui-seg" data-full={fullWidth || undefined} data-size={size} style={style}>
             {options.map(o => {
                 const val = typeof o === 'string' ? o : o.value, lab = typeof o === 'string' ? o : o.label;
                 return <button key={val} type="button" role="radio" aria-checked={val === value} onClick={() => onChange?.(val)}>{lab}</button>;
@@ -64,8 +66,8 @@ export function SegmentedControl<T extends string>({ options, value, onChange, f
     );
 }
 
-export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
-    return <button type="button" role="switch" aria-checked={checked} aria-label={label} className="ui-toggle" onClick={() => onChange(!checked)}><span /></button>;
+export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
+    return <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} className="ui-toggle" onClick={() => onChange(!checked)}><span /></button>;
 }
 
 const SWATCHES = ['#758BFD', '#AEB8FE', '#FF8600', '#4CE0B3', '#FF6B8E', '#27187E'];

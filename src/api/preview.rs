@@ -79,7 +79,7 @@ impl Limiter {
 
 /// Which budget a call draws from.
 #[derive(Clone, Copy)]
-enum Budget {
+pub(crate) enum Budget {
     Preview,
     Search,
 }
@@ -88,7 +88,7 @@ enum Budget {
 /// Anonymous: `ANON_PREVIEW_PER_MIN` previews and a separate, looser search budget per IP
 /// bucket, so typing in the token picker does not eat the preview budget but anonymous search
 /// cannot drain the CoinGecko quota either.
-async fn rate_limit(state: &AppState, caller: &Caller, budget: Budget) -> Result<(), AppError> {
+pub(crate) async fn rate_limit(state: &AppState, caller: &Caller, budget: Budget) -> Result<(), AppError> {
     let (key, limit, message) = match (caller, budget) {
         (Caller::User(user), Budget::Preview) => (
             format!("preview:{user}"),
@@ -323,6 +323,49 @@ mod tests {
         assert!((1..=60).contains(&wait), "{wait}");
         assert_eq!(l.allow("b", 3).await, Ok(()), "other key is separate");
         assert!(l.allow("zero", 0).await.is_err(), "a limit of 0 blocks everyone");
+    }
+
+    #[tokio::test]
+    async fn token_search_route_offers_an_xstock_as_a_coin() {
+        let base = spawn_app(test_state(false).await).await;
+
+        let res = reqwest::get(format!("{base}/v1/tokens/search?q=tslax"))
+            .await
+            .expect("get");
+
+        assert_eq!(res.status(), 200);
+        let body: Value = res.json().await.expect("json");
+        let first = &body["results"][0];
+        assert_eq!(first["kind"], "coin");
+        assert_eq!(first["coingecko_id"], "tesla-xstock");
+        assert_eq!(first["label"], "TSLAx");
+        assert!(first.get("address").is_none() && first.get("network").is_none());
+    }
+
+    #[tokio::test]
+    async fn xstock_tickers_in_a_prompt_become_coin_series() {
+        // The mock CoinGecko knows no xStock: a search for one would be token_not_found.
+        let state = test_state(false).await;
+        let now: DateTime<Utc> = "2026-12-04T10:00:00Z".parse().expect("now");
+        let coin = |id: &str, label: &str| SeriesSpec::Coin {
+            id: id.into(),
+            label: label.into(),
+        };
+
+        let (spec, warnings) = spec_from_prompt(&state, "TSLAx vs NVDAx since October", now)
+            .await
+            .expect("spec");
+        assert_eq!(
+            spec.series,
+            [coin("tesla-xstock", "TSLAx"), coin("nvidia-xstock", "NVDAx")]
+        );
+        assert!(warnings.is_empty());
+        assert_eq!(spec.title, "TSLAx vs NVDAx");
+
+        let (spec, _) = spec_from_prompt(&state, "SPYx over the last 3 months", now)
+            .await
+            .expect("bare ticker");
+        assert_eq!(spec.series, [coin("sp500-xstock", "SPYx")]);
     }
 
     #[tokio::test]

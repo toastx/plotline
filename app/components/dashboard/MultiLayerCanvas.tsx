@@ -3,11 +3,11 @@
 // Geometry comes from lib/charts/plotline.ts, recomputed per frame for the visible window (series rebased at its left edge).
 import Image from 'next/image';
 import { AlignLeft, ChartSpline, Download, Pencil, Sparkles, Wallet } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ChartData, ChartSpec } from '@plotline/types';
-import { buildModel, fmtAxis, fmtDay, fmtPct, fmtSignedUsd, lowerBound, nearest, nice, partsText, timeTicks } from '@/lib/charts/model';
+import { assertNever, buildModel, fmtDay, fmtPct, fmtPrice, fmtSignedUsd, lowerBound, nearest, partsText, timeTicks } from '@/lib/charts/model';
 import {
-    PAD, geometry, hoverAt, overlays, pctOf, rangeFrom, tooltipPos, visibleRanges, walletLine, windowLines,
+    PAD, anchorLevel, candleGeometry, fmtHoverDate, geometry, hoverAt, lineRefs, overlays, pctOf, priceTicks, rangeFrom, tooltipPos, visibleRanges, windowLines,
 } from '@/lib/charts/plotline';
 import { CARD_W, RATIO } from '@/lib/charts/layout';
 import { MAX_ASIDE, MAX_TEXT } from '@/lib/spec-edit';
@@ -35,6 +35,8 @@ export type PlotlineChartProps = {
     animateIn?: boolean;
     /** Range segmented control (zooms the loaded data) + download button. Default true. */
     showToolbar?: boolean;
+    /** Extra controls at the start of the toolbar (the builder puts the spec's range control here). */
+    toolbarLead?: ReactNode;
     /** Makes the title editable in place (a pencil beside it). */
     onTitleChange?: (title: string) => void;
     /** Makes the note line under the title editable ("Add a note, thesis or context"). */
@@ -60,7 +62,7 @@ const mix = (c: string, pct: number) => `color-mix(in srgb, ${c} ${pct}%, transp
 
 export default function MultiLayerCanvas({
     spec, data, wordmark = false, tag, subtitle: subtitleProp, showTitle = true, onPlotClick, onNoteClick, onTitleChange, onAsideChange, hoverT, hoverHint, animateIn = false,
-    showToolbar = true, chartId, showReadouts = true, showFooter = true, transparent = false, borderless = false, maxWidth = CARD_W,
+    showToolbar = true, toolbarLead, chartId, showReadouts = true, showFooter = true, transparent = false, borderless = false, maxWidth = CARD_W,
 }: PlotlineChartProps) {
     const m = useMemo(() => buildModel(spec, data), [spec, data]);
     const ranges = useMemo(() => visibleRanges(m), [m]);
@@ -86,7 +88,13 @@ export default function MultiLayerCanvas({
             const hit = pills.current.find(p => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + 24);
             if (hit && onNoteClick) onNoteClick(hit.note); else onPlotClick?.(t);
         } : undefined,
-        draw: f => draw(f),
+        draw: f => {
+            switch (m.kind) {
+                case 'candles': return drawCandles(f);
+                case 'area': case 'pct': return drawLines(f);
+                default: return assertNever(m.kind);
+            }
+        },
     });
 
     useEffect(() => {
@@ -99,7 +107,7 @@ export default function MultiLayerCanvas({
     }, [animateIn]);   // eslint-disable-line react-hooks/exhaustive-deps
 
     /** Draws one frame; returns true while the y range or the arrival is still settling. */
-    const draw = ({ ctx, W, H, a, b, now, dt: dtSec, ptr, dragging, at, y: yAdj }: Frame) => {
+    const drawLines = ({ ctx, W, H, a, b, now, dt: dtSec, ptr, dragging, at, y: yAdj }: Frame) => {
         const plot = plotRef.current;
         if (!plot) return false;
         const cs = getComputedStyle(plot);
@@ -117,9 +125,8 @@ export default function MultiLayerCanvas({
             return { ...l, t: idx.map(j => l.t[j]), c: idx.map(j => l.c[j]), pct: idx.map(j => l.pct[j]) };
         });
         const inView = (x: number) => x >= a && x <= b;
-        const avg = m.wallet?.avgBuy;
         let lo = 0, hi = 0;
-        for (const v of [...vis.flatMap(l => l.pct), ...(avg ? [pctOf(lines[walletLine(m)], avg)] : [])]) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+        for (const v of [...vis.flatMap(l => l.pct), ...lineRefs(m, lines)]) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
         const y = yRange.current;
         if (!y.ready) Object.assign(y, { min: lo, max: hi, ready: true });
         const e = 1 - Math.exp(-Y_EASE * dtSec);   // the range glides when it shrinks and opens at once when it must grow
@@ -149,12 +156,10 @@ export default function MultiLayerCanvas({
         const hair = css('--border-hairline'), dim = css('--text-tertiary'), bg = css('--bg-canvas'), ink = css('--text-primary');
         const pos = css('--positive'), neg = css('--negative'), surf = css('--surface-3');
         const sans = css('--font-sans'), mono = css('--font-mono');
-        // Price axis of the focused series: round prices, placed on the % scale the lines are drawn in
-        const base = lines[activeIdx].c[0], slope = g.y(1) - g.y(0), priceAt = (py: number) => base * (1 + (py - g.y(0)) / slope / 100);
-        const [pa, pb] = [priceAt(PAD.t), priceAt(H - PAD.b)], nt = nice(Math.min(pa, pb), Math.max(pa, pb), Math.max(4, Math.round((H - PAD.t - PAD.b) / 44)));   // a price about every 44px
+        const level = anchorLevel(m, lines);
         // A date about every 70px of the visible window (not geometry's coarser ~90px ones)
         const xTicks = timeTicks(a, b, Math.max(2, Math.floor((g.r - g.l) / 70))).map(k => ({ left: g.x(k.t), label: k.label })).filter(k => k.left > g.l + 20 && k.left < g.r - 20);
-        const yTicks = nt.t.map(p => ({ top: g.y((p / base - 1) * 100), label: partsText(fmtAxis(p, nt.step)) }));
+        const yTicks = m.kind === 'pct' ? g.yTicks : priceTicks(g, lines[activeIdx].c[0], H);   // % for pct, else round prices of the focused series
         const colors = lines.map(l => col(l.color)), main = colors[activeIdx];
         const w = variant === 'report' ? 2.75 : variant === 'heat' ? 2.25 : 2.5;
         const heat = variant === 'heat';
@@ -193,6 +198,7 @@ export default function MultiLayerCanvas({
             ctx.fillStyle = shade; ctx.fill(new Path2D(g.areaPath));
         }
         if (o.anchor) seg(o.anchor.x, g.top, o.anchor.x, g.bottom, '#FF8600', [4, 4], 1, 1.5);
+        if (level) seg(g.l, g.y(level.v), g.r, g.y(level.v), '#FF8600', [4, 4], 1, 1);
         notes.forEach(n => seg(n.ex, n.y + 24, n.ex, n.ey, dim, [1, 3], 0.6));
         if (o.avg) seg(g.l, o.avg.y, g.r, o.avg.y, pos, [6, 4], 0.8);
         const heatStroke = ctx.createLinearGradient(0, g.top, 0, g.bottom);
@@ -204,6 +210,7 @@ export default function MultiLayerCanvas({
             ctx.stroke(new Path2D(g.paths[i]));
         });
         ctx.setLineDash([]); ctx.globalAlpha = 1;
+        notes.forEach(n => dot(n.ex, n.ey, 4, colors[0], bg, 1.5));
         if (variant === 'report') {
             const flip = g.peak.x - g.l < 72;
             dot(g.peak.x, g.peak.y, 4, main, bg, 1.5);
@@ -242,6 +249,7 @@ export default function MultiLayerCanvas({
                 text(s.text, s.x - 10 - sw + 10, s.y - 19, pillFont, bg);
             }
         }
+        if (level && g.y(level.v) >= g.top && g.y(level.v) <= g.bottom) text(level.label, g.r - 4, g.y(level.v) - 9, `400 11px ${mono}`, dim, 'right');
         if (o.avg && o.avg.y >= g.top && o.avg.y <= g.bottom) {
             const aw = width(o.avg.label, `400 11px ${mono}`) + 14;
             box(g.l, o.avg.y - 10, aw, 20, 6, bg, pos);
@@ -267,6 +275,52 @@ export default function MultiLayerCanvas({
         return settling || k < 1;
     };
 
+    /** Candles over the full plot; same frame contract as `drawLines`. */
+    const drawCandles = ({ ctx, W, H, a, b, now, ptr, dragging, y: yAdj }: Frame) => {
+        const plot = plotRef.current;
+        if (!plot) return false;
+        const cs = getComputedStyle(plot), css = (n: string) => cs.getPropertyValue(n).trim();
+        const { seg, box, text } = kit(ctx);
+        const k = Math.min(1, (now - born.current) / ARRIVE_MS);
+        const manual = yAdj.s !== 1 || yAdj.d !== 0;
+        const g = candleGeometry(lines[0], a, b, W, H, m.dt, manual ? (lo, hi) => fitY(lo, hi, yAdj) : undefined);
+        const hair = css('--border-hairline'), dim = css('--text-tertiary'), ink = css('--text-primary'), surf = css('--surface-3');
+        const pos = css('--positive'), neg = css('--negative'), sans = css('--font-sans'), mono = css('--font-mono');
+        const hb = ptr !== null && !dragging && ptr >= g.l && ptr <= g.r ? g.bars.reduce((p, q) => (Math.abs(q.x - ptr) < Math.abs(p.x - ptr) ? q : p)) : undefined;
+
+        ctx.clearRect(0, 0, W, H);
+        ctx.save();
+        if (k < 1) { ctx.beginPath(); ctx.rect(0, 0, W * (1 - (1 - k) ** 3), H); ctx.clip(); }   // arrival wipe
+        ctx.textBaseline = 'middle';
+        g.yTicks.forEach(y => seg(g.l, y.top, g.r, y.top, hair, [2, 4]));
+        ctx.save();
+        ctx.beginPath(); ctx.rect(g.l, g.top, g.r - g.l, g.bottom - g.top); ctx.clip();
+        g.bars.forEach(x => {
+            const color = x.up ? pos : neg;
+            seg(x.x, x.wick[0], x.x, x.wick[1], color);
+            ctx.fillStyle = color; ctx.fillRect(x.x - g.bw / 2, x.body[0], g.bw, x.body[1] - x.body[0]);
+        });
+        if (hb) seg(hb.x, g.top, hb.x, g.bottom, dim, [], 0.6);
+        ctx.restore();
+
+        g.yTicks.forEach(y => text(y.label, 0, y.top, `400 12px ${mono}`, dim));
+        g.xTicks.forEach(x => text(x.label, x.left, H - 8, `400 12px ${mono}`, dim, 'center'));
+        if (hb) {
+            const [t, o, hi, lo, c] = hb.c;
+            const rows = [['Open', fmtPrice(o)], ['High', fmtPrice(hi)], ['Low', fmtPrice(lo)], ['Close', fmtPrice(c)]];
+            const tip = tooltipPos(hb.x, W, hb.body[0], H, 36 + 24 * rows.length);
+            box(tip.left, tip.top, 184, 36 + 24 * rows.length, 10, surf, hair);
+            text(fmtHoverDate(t), tip.left + 12, tip.top + 18, `400 12px ${sans}`, dim);
+            rows.forEach(([label, value], j) => {
+                const y = tip.top + 41 + j * 24;
+                text(label, tip.left + 12, y, `500 13px ${sans}`, ink);
+                text(value, tip.left + 172, y, `400 13px ${mono}`, ink, 'right');
+            });
+        }
+        ctx.restore();
+        return k < 1;
+    };
+
     // A range tab picks the data window (the % values rebase to its first close) and eases the view to fill it
     const pick = (r: string) => {
         setRange(r);
@@ -290,6 +344,7 @@ export default function MultiLayerCanvas({
                 </div>
                 {showToolbar && (
                     <div className="pl-tools">
+                        {toolbarLead}
                         {ranges.length > 1 && (
                             <div className="pl-seg" role="group" aria-label="Range">
                                 {ranges.map(r => (

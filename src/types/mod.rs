@@ -134,6 +134,16 @@ pub struct SeriesTheme {
     pub line: Option<LineStyle>,
 }
 
+/// How the series is drawn. `pct` (default) is % change from the start; `area` and `candles` need one series.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ChartKind {
+    #[default]
+    Pct,
+    Area,
+    Candles,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 pub struct Theme {
     pub mode: ThemeMode,
@@ -141,6 +151,9 @@ pub struct Theme {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub series: Option<Vec<SeriesTheme>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<ChartKind>,
 }
 
 impl Default for Theme {
@@ -149,6 +162,7 @@ impl Default for Theme {
             mode: ThemeMode::Dark,
             accent: "#758BFD".into(),
             series: None,
+            kind: None,
         }
     }
 }
@@ -201,10 +215,8 @@ pub enum Resolution {
 /// Onchain series carry real per-candle volume in USD (CoinGecko `currency=usd`), from the
 /// token's single most liquid pool only, the same pool the prices come from. That is a share of
 /// the token's total DEX volume (BONK: about half), not all pools combined.
-/// Coin series are built from CoinGecko price samples only: o/h/l/c summarise the samples
-/// inside the candle (flat when a candle holds a single sample, as at day resolution) and
-/// `v` is always 0, because the coin feed only has a rolling 24h volume that cannot be split
-/// per candle. Read coin volume from `Stats.volume_24h`.
+/// Coin series are CoinGecko's real OHLC (`/coins/{id}/ohlc/range`, hourly or daily), which has
+/// no volume: `v` is always 0 and `Stats.volume_24h` is 0 too.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
 #[ts(type = "[number, number, number, number, number, number]")]
 pub struct Candle(pub i64, pub f64, pub f64, pub f64, pub f64, pub f64);
@@ -272,7 +284,8 @@ pub struct WalletData {
 /// still forming and the window is a little under 24h of wall-clock time.
 /// Onchain: the sum of the candle volumes in that window at the chosen resolution, so it covers
 /// the token's most liquid pool only (matches the candles; the all-pools figure is higher).
-/// Coins: the newest rolling-24h sample of CoinGecko's `total_volumes`, all markets combined.
+/// Coins: CoinGecko's current `/coins/markets` `total_volume` (all markets combined), whatever
+/// `range.to` is; 0 if that lookup fails. Candle `v` stays 0.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct Stats {
     pub last: f64,
@@ -314,6 +327,45 @@ pub struct PreviewResponse {
     pub spec: ChartSpec,
     pub data: ChartData,
     pub warnings: Vec<String>,
+}
+
+/// Body of `POST /v1/charts/stats`: the chart whose series and range the stats follow.
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct StatsRequest {
+    pub spec: ChartSpec,
+}
+
+/// Which tile strip a series gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum SeriesClass {
+    /// A Solana token: volume, holders, txns.
+    Memecoin,
+    /// A tokenised stock or ETF: volume, market cap.
+    Stock,
+    /// Any other coin: volume, market cap.
+    Crypto,
+}
+
+/// The tile values of one series. A value is `null` when CoinGecko has no data for it, or when
+/// the class has no such tile; never zero. P/E is not here: CoinGecko has no fundamentals.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct SeriesStats {
+    pub label: String,
+    pub class: SeriesClass,
+    /// USD. Memecoins: all pools of the token; others: all markets.
+    pub volume_24h: Option<f64>,
+    /// Wallet count; memecoins on `HOLDERS_ALLOWLIST` only.
+    pub holders: Option<f64>,
+    /// Swaps in the last 24h across the token's top pools; memecoins only.
+    pub txns_24h: Option<f64>,
+    /// USD; stocks and crypto only.
+    pub market_cap: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct StatsResponse {
+    pub series: Vec<SeriesStats>,
 }
 
 /// Body of `POST /v1/charts`. `call` stamps the anchor server-side.
@@ -492,6 +544,7 @@ mod tests {
         let cfg = Config::default();
         let decls = [
             decl::<Variant>(&cfg),
+            decl::<ChartKind>(&cfg),
             decl::<Aspect>(&cfg),
             decl::<SeriesSpec>(&cfg),
             decl::<Range>(&cfg),
@@ -516,6 +569,10 @@ mod tests {
             decl::<ChartData>(&cfg),
             decl::<PreviewRequest>(&cfg),
             decl::<PreviewResponse>(&cfg),
+            decl::<StatsRequest>(&cfg),
+            decl::<SeriesClass>(&cfg),
+            decl::<SeriesStats>(&cfg),
+            decl::<StatsResponse>(&cfg),
             decl::<CreateChartRequest>(&cfg),
             decl::<CreateChartResponse>(&cfg),
             decl::<ChartListItem>(&cfg),

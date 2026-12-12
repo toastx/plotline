@@ -49,7 +49,7 @@ export default function AnnotationsDrawer({ open, spec, data, edit, onClose, vie
 
     const row = (i: number) => (
         <button key={i} type="button" onClick={() => onView(i)} style={{
-            display: 'flex', alignItems: 'center', gap: 8, minHeight: 36, padding: '0 8px 0 12px', borderRadius: 10, border: 0, background: 'var(--surface-2)', color: 'inherit', cursor: 'pointer', textAlign: 'left', flex: 'none',
+            display: 'flex', alignItems: 'center', gap: 8, minHeight: 36, padding: '0 8px 0 12px', borderRadius: 10, border: 0, background: 'var(--platinum)', color: 'inherit', cursor: 'pointer', textAlign: 'left', flex: 'none',
         }}>
             <span style={{ width: 8, height: 8, flex: 'none', borderRadius: 9999, background: 'var(--text-primary)' }} />
             <span style={{ font: '500 13px/18px var(--font-sans)', ...clip, color: notes[i].label ? undefined : 'var(--text-tertiary)' }}>{notes[i].label || 'Name this note'}</span>
@@ -106,7 +106,7 @@ export default function AnnotationsDrawer({ open, spec, data, edit, onClose, vie
                             <span style={{ font: '500 16px/24px var(--font-sans)' }}>Annotations <span style={mono}>{notes.length}/{MAX_ANNOTATIONS}</span></span>
                             <Button variant="ghost" size="sm" iconOnly icon={X} aria-label="Close annotations" onClick={onClose} />
                         </div>
-                        <SegmentedControl fullWidth value={tab} options={TABS} onChange={setTab} />
+                        <SegmentedControl size="sm" fullWidth value={tab} options={TABS} onChange={setTab} />
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 190, overflowY: 'auto', flex: 'none' }}>{notes.map((_, i) => row(i))}</div>
                         <span style={mono}>{spec.series.map(s => s.label).join(', ')} · {rangeLabel(spec.range, fmtDay)} · {items.length} found</span>
 

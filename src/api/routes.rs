@@ -23,7 +23,7 @@ use crate::{
         coingecko::CoinGecko,
         llm::Llm,
         preview::{self, Limiter},
-        prices,
+        prices, stats,
     },
     auth::{self, Jwks},
     charts::handlers,
@@ -91,6 +91,7 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
     // (rate limited per IP), a bad token is 401.
     let open = Router::new()
         .route("/v1/charts/preview", post(preview::preview))
+        .route("/v1/charts/stats", post(stats::stats))
         .route("/v1/tokens/search", get(preview::token_search))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

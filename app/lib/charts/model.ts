@@ -1,7 +1,7 @@
 // Everything the canvas chart and the static SVG renderer share: number + time formatting,
 // and `buildModel`, which turns (ChartSpec, ChartData) into time-placed, theme-independent geometry inputs.
 // Only type imports from the generated contract, so this file also runs untransformed in the tests.
-import type { AnchorKind, ChartData, ChartSpec } from '@plotline/types';
+import type { AnchorKind, Candle, ChartData, ChartKind, ChartSpec } from '@plotline/types';
 
 // ---------- price formatting ----------
 /** A run of text, or a subscript run (sub-cent zero count: 0.0₄101 is `['$0.0', {sub:'4'}, '101']`). */
@@ -104,6 +104,9 @@ export const thin = (n: number, max: number) => {
 };
 
 // ---------- model ----------
+// `spec.theme.kind` picks the drawing; absent means `pct` for several series, `area` for one. `candles` draws the first series only.
+export const assertNever = (x: never): never => { throw new Error(`unhandled chart kind: ${String(x)}`); };
+
 export type Line = {
     label: string;
     /** CoinGecko logo URL, when the API found one. */
@@ -112,12 +115,14 @@ export type Line = {
     c: number[];   // close price, USD
     y: number[];   // chart-space value: price for one series, % change since the line's first close for several
     base: number;
+    ohlc: Candle[];
 };
 export type Mark = { t: number; v: number; price: number };
 export type WalletSummary = { buys: number; sells: number; realized: number; unrealized: number; avgBuy: number };
 export type Model = {
     spec: ChartSpec;
     data: ChartData;
+    kind: ChartKind;
     lines: Line[];
     pct: boolean;
     t0: number;
@@ -146,7 +151,7 @@ export function buildModel(spec: ChartSpec, data: ChartData): Model {
 
     const lines: Line[] = data.series.map(s => {
         const c = s.candles.map(k => k[4]);
-        return { label: s.label, image: s.image, t: s.candles.map(k => k[0]), c, y: c, base: c[0] };
+        return { label: s.label, image: s.image, t: s.candles.map(k => k[0]), c, y: c, base: c[0], ohlc: s.candles };
     });
     const primary = lines[0];
     if (!primary || primary.t.length < 2) throw new RangeError('chart data needs at least 2 candles');
@@ -174,7 +179,7 @@ export function buildModel(spec: ChartSpec, data: ChartData): Model {
     const avg = data.wallet?.avg_buy_usd;
 
     const model: Model = {
-        spec, data, lines, pct, t0, t1, dt, events, trades, val,
+        spec, data, lines, pct, t0, t1, dt, events, trades, val, kind: spec.theme.kind ?? (pct ? 'pct' : 'area'),
         anchor: data.anchor && { ...onLine(0, data.anchor.t), price: data.anchor.price, kind: data.anchor.kind },
         wallet: data.wallet && {
             buys: data.wallet.trades.filter(t => t.kind === 'buy').length, sells: data.wallet.trades.filter(t => t.kind === 'sell').length,

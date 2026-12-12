@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Clock, Info, Share2 } from 'lucide-react';
+import { Clock, Info, LayoutPanelLeft, Link as LinkIcon, Plus } from 'lucide-react';
 import type { ChartData, ChartSpec, PreviewResponse, SeriesSpec } from '@plotline/types';
 import MultiLayerCanvas from '@/components/dashboard/MultiLayerCanvas';
 import SiteHeader from '@/components/site/SiteHeader';
@@ -13,12 +13,15 @@ import { useAccount, useSignIn } from '@/lib/account';
 import { LOGIN_CONFIGURED } from '@/lib/auth';
 import { ApiFailure, createChart, isAbort, previewChart } from '@/lib/client-api';
 import { limitTokens, replaceName, tokensIn } from '@/lib/prompt-fix';
-import { MAX_SERIES, dataKey, describeToken, fitRange, iso, noteIndices, requestSpec, seriesFrom, without } from '@/lib/spec-edit';
+import { MAX_SERIES, dataKey, describeToken, fitRange, iso, noteIndices, requestSpec, seriesFrom, setAside } from '@/lib/spec-edit';
 import { ChartSkeleton, StageError, StageNote, UnavailableNotice } from './ChartStage';
 import ShareSheet, { type Shared } from './ShareSheet';
 import { BUILDER_W } from '@/lib/charts/layout';
 import AnnotationsDrawer, { type NoteView } from './AnnotationsDrawer';
+import RangeControl from './RangeControl';
 import SpecChips, { type Edit, type OpenKey } from './SpecChips';
+import StatsStrip from './StatsStrip';
+import { useStats } from './useStats';
 
 const DEBOUNCE_MS = 500;
 // Home -> chart: the skeleton is shown at least this long (no flash on a fast answer), then the steps finish, then the chart crossfades in
@@ -91,11 +94,15 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
     const [noteView, setNoteView] = useState<NoteView>(null);   // the annotation open in the drawer
     useEffect(() => { if (open !== 'notes') setNoteView(null); }, [open]);
     const [edits, setEdits] = useState(0);
+    const [statsOn, setStatsOn] = useState(false);
+    const stats = useStats(spec, statsOn);
     const [shareOpen, setShareOpen] = useState(false);
     const [shareSignIn, setShareSignIn] = useState(false);
     const [sharing, setSharing] = useState(false);
     const [shareError, setShareError] = useState<string | null>(null);
     const [shared, setShared] = useState<Shared | null>(null);
+    const locked = !!shared;   // a shared chart is saved: nothing edits it, a new chart starts from scratch
+    const lockStyle = locked ? { filter: 'opacity(0.5)' } : undefined;
     const [authNotice, setAuthNotice] = useState<string | null>(null);
     const [arrived, setArrived] = useState(false);       // the answer is in; the skeleton's steps are finishing
     const [entered, setEntered] = useState(false);       // everything under the prompt has risen in
@@ -257,8 +264,8 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
     };
 
     const edit: Edit = fn => {
+        if (locked) return;
         setSpec(s => (s ? fn(s) : s));
-        setShared(null);
         setEdits(n => n + 1);
     };
     useEffect(() => {
@@ -366,6 +373,12 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
         setOpen('notes');
     };
 
+    const editable = locked ? {} : {
+        hoverHint: 'Click to add an annotation', onPlotClick, onNoteClick,
+        onTitleChange: (title: string) => edit(s => ({ ...s, title })),
+        onAsideChange: (v: string) => edit(s => setAside(s, v)),
+    };
+
     return (
         <div style={{ minHeight: '100vh', background: 'var(--bg-tint)', color: 'var(--text-primary)' }}>
             <SiteHeader account={account} onHome={onHome} padX={80} maxWidth={1520} />
@@ -374,7 +387,7 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
 
                 <div className="bld-row">
                     <span />
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    <div inert={locked} style={{ display: 'flex', flexDirection: 'column', gap: 12, ...lockStyle }}>
                         <PromptInput value={typed} onChange={v => { setTyped(v); setFixes([]); setSuggested(false); }} onSubmit={v => void runPrompt(v)} tickers={tickers} marks={marks} formRef={promptForm}
                             disabled={wait > 0 || (thinking && !spec)} autoFocus={!initialPrompt} />
                         {/* Corrections / suggestions open smoothly under the prompt; the common case (none) leaves the chart exactly where the skeleton was */}
@@ -405,18 +418,21 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
                             </div>
                         </div>
                     </div>
-                    <div ref={shareRef} style={{ position: 'relative', display: 'flex', justifyContent: 'flex-end', alignItems: 'flex-start', gap: 8, paddingTop: 10 }}>
+                    <div ref={shareRef} style={{ position: 'relative', display: 'flex', justifyContent: 'flex-end', alignItems: 'flex-start', flexWrap: 'wrap', gap: 8, paddingTop: 10 }}>
                         {wait > 0 && (
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 36, padding: '0 14px', borderRadius: 9999, background: 'var(--surface-2)', font: '500 14px/20px var(--font-sans)', whiteSpace: 'nowrap' }}>
                                 <CountdownRing progress={wait / waitTotal} size={16} />Too fast. Ready in {wait}s
                             </span>
                         )}
+                        {locked && onHome && <Button variant="secondary" size="sm" icon={Plus} onClick={onHome}>New chart</Button>}
+                        {/* No editor page yet: the button holds its place in the row, disabled */}
+                        <Button variant="secondary" size="sm" icon={LayoutPanelLeft} disabled title="Coming soon">Open in editor</Button>
                         {dailyReached ? (
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '6px 14px', borderRadius: 16, background: 'var(--surface-2)', font: '400 13px/18px var(--font-sans)', maxWidth: 240 }}>
                                 <Clock size={16} style={{ flexShrink: 0 }} /><span>You&rsquo;ve made {me?.usage.charts_today ?? limit} of {limit ?? '…'} charts today. More in {hoursMinutes(dailyUntil ? (dailyUntil - Date.now()) / 1000 : secsToUtcMidnight())}.</span>
                             </span>
                         ) : (
-                            <Button variant="primary" size="sm" icon={Share2} disabled={blocked} onClick={onShare}>Share</Button>
+                            <Button variant="primary" size="sm" icon={LinkIcon} disabled={blocked} onClick={onShare}>Create link</Button>
                         )}
                         {shareSignIn && (
                             <div style={{ position: 'absolute', right: 0, top: 54, zIndex: 30 }}>
@@ -434,14 +450,14 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
                         <div className={skelOut ? 'bld-arrive' : undefined} data-in={chartIn || undefined} style={{ position: 'relative', maxWidth: BUILDER_W, marginInline: 'auto' }}>
                             <div style={{ opacity: down ? 0.3 : loading ? 0.6 : 1, transition: 'opacity var(--dur-state)' }}>
                                 <MultiLayerCanvas spec={chartSpec} data={shown.data} wordmark tag={suggested ? 'Suggested' : undefined} subtitle={suggested ? 'last 90 days' : undefined}
-                                    animateIn={skelOut} hoverHint="Click to add an annotation" onPlotClick={onPlotClick} onNoteClick={onNoteClick} maxWidth={BUILDER_W}
-                                    onTitleChange={title => edit(s => ({ ...s, title }))} onAsideChange={v => edit(s => (v.trim() ? { ...s, aside: v } : without(s, 'aside')))} />
+                                    animateIn={skelOut} maxWidth={BUILDER_W} {...editable}
+                                    toolbarLead={spec && <div inert={locked} style={lockStyle}><RangeControl spec={spec} edit={edit} open={open} setOpen={setOpen} /></div>} />
                             </div>
-                            {spec && <AnnotationsDrawer open={open === 'notes'} spec={spec} data={shown.data} edit={edit} onClose={() => setOpen(null)} view={noteView} onView={setNoteView} />}
+                            {spec && <AnnotationsDrawer open={open === 'notes' && !locked} spec={spec} data={shown.data} edit={edit} onClose={() => setOpen(null)} view={noteView} onView={setNoteView} />}
                         </div>
                         {skelOut && <div className="bld-skel-out" data-out={skelFade || undefined}><ChartSkeleton complete loading={false} found={shown.spec.series.map(x => x.label)} /></div>}
                         {down && <UnavailableNotice retryIn={retryIn} lastAt={lastAt} onRetry={() => lastRun.current?.()} />}
-                        {!down && walletEmpty && spec?.wallet && (
+                        {!down && !locked && walletEmpty && spec?.wallet && (
                             <StageNote action="Widen range" onAction={widen}>No {walletToken} trades from <span style={{ fontFamily: 'var(--font-mono)' }}>{spec.wallet.address.slice(0, 4)}…{spec.wallet.address.slice(-4)}</span> in this range.</StageNote>
                         )}
                     </div>
@@ -450,9 +466,11 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
                 )}
                 {chartSpec && shown && !thinking && !down && error && <div className="bld-banner" role="alert"><strong style={{ fontWeight: 500 }}>{TITLES[error.code] ?? error.code}.</strong> <span style={{ color: 'var(--text-secondary)' }}>{error.message}</span></div>}
 
+                {statsOn && spec && shown && !thinking && <StatsStrip state={stats} seriesCount={spec.series.length} />}
+
                 {spec && !thinking && (
-                    <div style={{ animation: 'pl-lnd-in var(--dur-xfade) var(--ease-enter) both' }}>
-                        <SpecChips spec={spec} edit={edit} open={open} setOpen={setOpen} maxNote={maxNote} onMaxNote={setMaxNote} />
+                    <div inert={locked} style={{ animation: 'pl-lnd-in var(--dur-xfade) var(--ease-enter) both', ...lockStyle }}>
+                        <SpecChips spec={spec} edit={edit} open={open} setOpen={setOpen} maxNote={maxNote} onMaxNote={setMaxNote} stats={{ on: statsOn, onToggle: () => setStatsOn(v => !v) }} />
                     </div>
                 )}
                 {warnings.length > 0 && (

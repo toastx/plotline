@@ -4,7 +4,7 @@ use chrono::{DateTime, Duration, Utc};
 
 use crate::{
     error::AppError,
-    types::{ChartSpec, SeriesSpec},
+    types::{ChartKind, ChartSpec, SeriesSpec},
 };
 
 const MAX_SERIES: usize = 3;
@@ -31,6 +31,9 @@ pub fn validate(spec: &ChartSpec, now: DateTime<Utc>) -> Result<(), AppError> {
     }
     if spec.series.is_empty() || spec.series.len() > MAX_SERIES {
         return invalid("a chart needs 1 to 3 series");
+    }
+    if spec.theme.kind.is_some_and(|k| k != ChartKind::Pct) && spec.series.len() != 1 {
+        return invalid("candles and area charts need exactly one series");
     }
     for s in &spec.series {
         let ok = match s {
@@ -151,6 +154,20 @@ mod tests {
     fn rejects_range_over_two_years() {
         assert!(validate(&spec(1, "2024-12-01T00:00:00Z", None), now()).is_err());
         assert!(validate(&spec(1, "2025-01-01T00:00:00Z", None), now()).is_ok());
+    }
+
+    #[test]
+    fn candles_and_area_need_one_series() {
+        for kind in [ChartKind::Candles, ChartKind::Area] {
+            let mut s = spec(1, "2026-09-03T00:00:00Z", None);
+            s.theme.kind = Some(kind);
+            assert!(validate(&s, now()).is_ok());
+            s.series.push(s.series[0].clone());
+            assert!(validate(&s, now()).is_err());
+        }
+        let mut s = spec(2, "2026-09-03T00:00:00Z", None);
+        s.theme.kind = Some(ChartKind::Pct);
+        assert!(validate(&s, now()).is_ok());
     }
 
     const MINT: &str = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";

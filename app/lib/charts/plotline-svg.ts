@@ -3,11 +3,11 @@
 import React from 'react';
 import type { ChartData, ChartSpec, LineStyle } from '@plotline/types';
 import {
-    buildModel, fmtDay, fmtPct, fmtSignedUsd, partsText,
+    assertNever, buildModel, fmtDay, fmtPct, fmtSignedUsd, partsText,
     splitPrice, thin, timeTicks, fmtPctTick, fmtPrice,
 } from './model';
 import { frame, wrap } from './layout';
-import { PAD, overlays, pctOf, resolveSeriesStyles, walletLine, windowLines, type PlotLine } from './plotline';
+import { PAD, anchorLevel, candleGeometry, lineRefs, overlays, priceTicks, resolveSeriesStyles, windowLines, type PlotLine } from './plotline';
 
 /** Output size: `W` fixes the width, the height follows from `spec.aspect`. `static` is for resvg (fixed width/height attributes). */
 export type Size = { W: number; k: number; card?: boolean; wordmark?: boolean; static?: boolean; id?: string };
@@ -168,121 +168,157 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
         }
     }
 
-    // Plot area
-    const { x: px, y: py, w: pw, h: ph } = plot;
-    const avg = m.wallet?.avgBuy;
-    const g = scaledGeometry(lines, from, to, px, py, pw, ph, k, avg ? [pctOf(lines[walletLine(m)], avg)] : []);
-    const o = overlays(m, lines, g.logicalGeo);
+    const linePlot = () => {
+        // Plot area
+        const { x: px, y: py, w: pw, h: ph } = plot;
+        const g = scaledGeometry(lines, from, to, px, py, pw, ph, k, lineRefs(m, lines));
+        const o = overlays(m, lines, g.logicalGeo);
+        const level = anchorLevel(m, lines);
+        const yTicks = m.kind === 'pct' ? g.yTicks : priceTicks(g.logicalGeo, lines[0].c[0], ph / k);
 
-    // Gradients
-    const areaId = `${uid}-area`, stemId = `${uid}-stem`;
-    add('defs', {},
-        h('linearGradient', { id: areaId, gradientUnits: 'userSpaceOnUse', x1: 0, y1: g.top, x2: 0, y2: g.bottom },
-            h('stop', { offset: 0, stopColor: lines[0].color, stopOpacity: variant === 'report' ? 0.16 : 0.26 }),
-            h('stop', { offset: 1, stopColor: lines[0].color, stopOpacity: variant === 'report' ? 0 : 0.02 }),
-        ),
-        h('linearGradient', { id: stemId, gradientUnits: 'userSpaceOnUse', x1: 0, y1: g.top, x2: 0, y2: g.bottom },
-            h('stop', { offset: 0, stopColor: lines[0].color, stopOpacity: 0.5 }),
-            h('stop', { offset: 1, stopColor: lines[0].color, stopOpacity: 0.04 }),
-        ),
-    );
+        // Gradients
+        const areaId = `${uid}-area`, stemId = `${uid}-stem`;
+        add('defs', {},
+            h('linearGradient', { id: areaId, gradientUnits: 'userSpaceOnUse', x1: 0, y1: g.top, x2: 0, y2: g.bottom },
+                h('stop', { offset: 0, stopColor: lines[0].color, stopOpacity: variant === 'report' ? 0.16 : 0.26 }),
+                h('stop', { offset: 1, stopColor: lines[0].color, stopOpacity: variant === 'report' ? 0 : 0.02 }),
+            ),
+            h('linearGradient', { id: stemId, gradientUnits: 'userSpaceOnUse', x1: 0, y1: g.top, x2: 0, y2: g.bottom },
+                h('stop', { offset: 0, stopColor: lines[0].color, stopOpacity: 0.5 }),
+                h('stop', { offset: 1, stopColor: lines[0].color, stopOpacity: 0.04 }),
+            ),
+        );
 
-    // Gridlines per variant
-    if (variant === 'report') {
-        add('line', { x1: g.l, x2: g.r, y1: g.top, y2: g.top, stroke: th.border });
-        add('line', { x1: g.l, x2: g.r, y1: g.bottom, y2: g.bottom, stroke: th.border });
-        g.xTicks.forEach(tk => {
-            const x = g.sx(tk.left);
-            add('line', { x1: x, x2: x, y1: g.top, y2: g.bottom, stroke: th.border, strokeDasharray: `${3 * k} ${3 * k}` });
-        });
-    }
-    if (variant !== 'hairline') {
-        g.yTicks.forEach(tk => {
-            const y = g.sy(tk.top);
-            add('line', { x1: g.l, x2: g.r, y1: y, y2: y, stroke: th.border, strokeDasharray: `${2 * k} ${4 * k}` });
-        });
-    }
-    add('line', { x1: g.l, x2: g.r, y1: g.zeroY, y2: g.zeroY, stroke: th.tertiary, strokeOpacity: 0.35, strokeDasharray: `${2 * k} ${4 * k}` });
-
-    // Stems (hairline) or area fill (heat / report)
-    if (variant === 'hairline') {
-        g.stems.forEach(s => {
-            add('line', { x1: s.x, x2: s.x, y1: s.y, y2: g.bottom, stroke: `url(#${stemId})`, strokeWidth: 1.5 * k });
-        });
-    } else {
-        add('path', { d: g.areaPath, fill: `url(#${areaId})` });
-    }
-
-    // Reference lines: anchor, event pins, avg buy
-    if (o.anchor) {
-        const ax = g.sx(o.anchor.x);
-        add('line', { x1: ax, x2: ax, y1: g.top, y2: g.bottom, stroke: th.orange, strokeWidth: 1.5 * k, strokeDasharray: `${4 * k} ${4 * k}` });
-    }
-    o.events.forEach(ev => {
-        const ex = g.sx(ev.x), ey = g.sy(ev.y);
-        add('line', { x1: ex, x2: ex, y1: g.sy(28), y2: ey, stroke: th.tertiary, strokeOpacity: 0.6, strokeDasharray: `${1 * k} ${3 * k}` });
-    });
-    if (o.avg) {
-        const ay = g.sy(o.avg.y);
-        add('line', { x1: g.l, x2: g.r, y1: ay, y2: ay, stroke: th.pos, strokeOpacity: 0.8, strokeWidth: k, strokeDasharray: `${6 * k} ${4 * k}` });
-    }
-
-    // Series paths (back to front so series 0 sits on top)
-    const dashOf = (line: LineStyle) => (line === 'dotted' ? `${8 * k} ${5 * k}` : undefined);
-    [...lines.keys()].reverse().forEach(i => {
-        add('path', {
-            d: g.paths[i], fill: 'none', stroke: lines[i].color,
-            strokeWidth: (i ? 1.5 : variant === 'report' ? 2.75 : variant === 'heat' ? 2.25 : 2.5) * k,
-            strokeOpacity: i ? 0.68 : 1,
-            strokeDasharray: dashOf(lines[i].line), strokeLinecap: 'round', strokeLinejoin: 'round',
-        });
-    });
-
-    // Peak callout for report
-    if (variant === 'report') {
-        const peakFlip = g.peak.x - g.l < 72 * k;
-        add('circle', { cx: g.peak.x, cy: g.peak.y, r: 4 * k, fill: lines[0].color, stroke: th.bg, strokeWidth: 1.5 * k });
-        txt(peakFlip ? g.peak.x + 8 * k : g.peak.x - 8 * k, Math.max(g.top + 10 * k, g.peak.y - 10 * k),
-            lines.length > 1 ? g.peak.pctLabel : g.peak.rawPrice, 11 * k,
-            { w: 500, fill: lines[0].color, a: peakFlip ? 'start' : 'end', mono: true });
-    }
-
-    // Wallet trade triangles + avg buy tag
-    o.trades.forEach(tr => {
-        // Re-evaluate scaled path by extracting logical coordinates or scaling trade points directly
-        const scaledD = tr.d.replace(/(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g, (_, xStr, yStr) => `${g.sx(Number(xStr)).toFixed(1)} ${g.sy(Number(yStr)).toFixed(1)}`);
-        add('path', { d: scaledD, fill: tr.kind === 'buy' ? th.pos : th.neg, stroke: th.bg, strokeWidth: 1.5 * k, strokeLinejoin: 'round' });
-    });
-    if (o.avg) {
-        const ay = g.sy(o.avg.y), aw = tw(o.avg.label, 11 * k, 0.6) + 14 * k;
-        add('rect', { x: g.l, y: ay - 10 * k, width: aw, height: 20 * k, rx: 6 * k, fill: th.bg, stroke: th.pos });
-        txt(g.l + 7 * k, ay, o.avg.label, 11 * k, { fill: th.pos, mono: true });
-    }
-
-    // Y/X ticks
-    g.yTicks.forEach(tk => txt(px, g.sy(tk.top), tk.label, 11.5 * k, { fill: th.tertiary, mono: true }));
-    g.xTicks.forEach(tk => txt(g.sx(tk.left), py + ph - 6 * k, tk.label, 11.5 * k, { fill: th.tertiary, a: 'middle', mono: true }));
-
-    // Event pills + anchor pill + since badge
-    const pillY = g.sy(4), pillH = 22 * k;
-    o.events.forEach(ev => {
-        if (!ev.pill) return;
-        const cx = g.sx(ev.pill.cx), pw_ = tw(ev.pill.text, 11.5 * k, 0.56) + 26 * k;
-        add('rect', { x: cx - pw_ / 2, y: pillY, width: pw_, height: pillH, rx: pillH / 2, fill: th.surface3, stroke: th.border });
-        add('circle', { cx: cx - pw_ / 2 + 11 * k, cy: pillY + pillH / 2, r: 3 * k, fill: '#AEB8FE' });
-        txt(cx - pw_ / 2 + 19 * k, pillY + pillH / 2, ev.pill.text, 11.5 * k, { w: 500 });
-    });
-    if (o.anchor) {
-        const pw_ = tw(o.anchor.label, 11.5 * k, 0.56) + 24 * k;
-        const bx = o.anchor.flip ? g.sx(o.anchor.labelX) - pw_ : g.sx(o.anchor.labelX);
-        add('rect', { x: bx, y: pillY, width: pw_, height: pillH, rx: pillH / 2, fill: th.orange });
-        txt(bx + pw_ / 2, pillY + pillH / 2, o.anchor.label, 11.5 * k, { w: 500, fill: th.onOrange, a: 'middle' });
-        if (o.anchor.since) {
-            const s = o.anchor.since, sw = tw(s.text, 11.5 * k, 0.56) + 22 * k;
-            const sx_ = g.sx(s.x) - sw - 10 * k, sy_ = g.sy(s.y) - pillH * 1.3;
-            add('rect', { x: sx_, y: sy_, width: sw, height: pillH, rx: pillH / 2, fill: s.up ? th.pos : th.neg });
-            txt(sx_ + sw / 2, sy_ + pillH / 2, s.text, 11.5 * k, { w: 500, fill: th.bg, a: 'middle' });
+        // Gridlines per variant
+        if (variant === 'report') {
+            add('line', { x1: g.l, x2: g.r, y1: g.top, y2: g.top, stroke: th.border });
+            add('line', { x1: g.l, x2: g.r, y1: g.bottom, y2: g.bottom, stroke: th.border });
+            g.xTicks.forEach(tk => {
+                const x = g.sx(tk.left);
+                add('line', { x1: x, x2: x, y1: g.top, y2: g.bottom, stroke: th.border, strokeDasharray: `${3 * k} ${3 * k}` });
+            });
         }
+        if (variant !== 'hairline') {
+            yTicks.forEach(tk => {
+                const y = g.sy(tk.top);
+                add('line', { x1: g.l, x2: g.r, y1: y, y2: y, stroke: th.border, strokeDasharray: `${2 * k} ${4 * k}` });
+            });
+        }
+        add('line', { x1: g.l, x2: g.r, y1: g.zeroY, y2: g.zeroY, stroke: th.tertiary, strokeOpacity: 0.35, strokeDasharray: `${2 * k} ${4 * k}` });
+
+        // Stems (hairline) or area fill (heat / report)
+        if (variant === 'hairline') {
+            g.stems.forEach(s => {
+                add('line', { x1: s.x, x2: s.x, y1: s.y, y2: g.bottom, stroke: `url(#${stemId})`, strokeWidth: 1.5 * k });
+            });
+        } else {
+            add('path', { d: g.areaPath, fill: `url(#${areaId})` });
+        }
+
+        // Reference lines: anchor, event pins, avg buy
+        if (o.anchor) {
+            const ax = g.sx(o.anchor.x);
+            add('line', { x1: ax, x2: ax, y1: g.top, y2: g.bottom, stroke: th.orange, strokeWidth: 1.5 * k, strokeDasharray: `${4 * k} ${4 * k}` });
+        }
+        if (level) {
+            const ly = g.sy(g.logicalGeo.y(level.v));
+            add('line', { x1: g.l, x2: g.r, y1: ly, y2: ly, stroke: th.orange, strokeWidth: k, strokeDasharray: `${4 * k} ${4 * k}` });
+        }
+        o.events.forEach(ev => {
+            const ex = g.sx(ev.x), ey = g.sy(ev.y);
+            add('line', { x1: ex, x2: ex, y1: g.sy(28), y2: ey, stroke: th.tertiary, strokeOpacity: 0.6, strokeDasharray: `${1 * k} ${3 * k}` });
+        });
+        if (o.avg) {
+            const ay = g.sy(o.avg.y);
+            add('line', { x1: g.l, x2: g.r, y1: ay, y2: ay, stroke: th.pos, strokeOpacity: 0.8, strokeWidth: k, strokeDasharray: `${6 * k} ${4 * k}` });
+        }
+
+        // Series paths (back to front so series 0 sits on top)
+        const dashOf = (line: LineStyle) => (line === 'dotted' ? `${8 * k} ${5 * k}` : undefined);
+        [...lines.keys()].reverse().forEach(i => {
+            add('path', {
+                d: g.paths[i], fill: 'none', stroke: lines[i].color,
+                strokeWidth: (i ? 1.5 : variant === 'report' ? 2.75 : variant === 'heat' ? 2.25 : 2.5) * k,
+                strokeOpacity: i ? 0.68 : 1,
+                strokeDasharray: dashOf(lines[i].line), strokeLinecap: 'round', strokeLinejoin: 'round',
+            });
+        });
+
+        o.events.forEach(ev => {
+            add('circle', { cx: g.sx(ev.x), cy: g.sy(ev.y), r: 4 * k, fill: lines[0].color, stroke: th.bg, strokeWidth: 1.5 * k });
+        });
+
+        // Peak callout for report
+        if (variant === 'report') {
+            const peakFlip = g.peak.x - g.l < 72 * k;
+            add('circle', { cx: g.peak.x, cy: g.peak.y, r: 4 * k, fill: lines[0].color, stroke: th.bg, strokeWidth: 1.5 * k });
+            txt(peakFlip ? g.peak.x + 8 * k : g.peak.x - 8 * k, Math.max(g.top + 10 * k, g.peak.y - 10 * k),
+                lines.length > 1 ? g.peak.pctLabel : g.peak.rawPrice, 11 * k,
+                { w: 500, fill: lines[0].color, a: peakFlip ? 'start' : 'end', mono: true });
+        }
+
+        // Wallet trade triangles + avg buy tag
+        o.trades.forEach(tr => {
+            // Re-evaluate scaled path by extracting logical coordinates or scaling trade points directly
+            const scaledD = tr.d.replace(/(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g, (_, xStr, yStr) => `${g.sx(Number(xStr)).toFixed(1)} ${g.sy(Number(yStr)).toFixed(1)}`);
+            add('path', { d: scaledD, fill: tr.kind === 'buy' ? th.pos : th.neg, stroke: th.bg, strokeWidth: 1.5 * k, strokeLinejoin: 'round' });
+        });
+        if (o.avg) {
+            const ay = g.sy(o.avg.y), aw = tw(o.avg.label, 11 * k, 0.6) + 14 * k;
+            add('rect', { x: g.l, y: ay - 10 * k, width: aw, height: 20 * k, rx: 6 * k, fill: th.bg, stroke: th.pos });
+            txt(g.l + 7 * k, ay, o.avg.label, 11 * k, { fill: th.pos, mono: true });
+        }
+
+        // Y/X ticks
+        if (level) txt(g.r - 4 * k, g.sy(g.logicalGeo.y(level.v)) - 9 * k, level.label, 11 * k, { fill: th.tertiary, a: 'end', mono: true });
+        yTicks.forEach(tk => txt(px, g.sy(tk.top), tk.label, 11.5 * k, { fill: th.tertiary, mono: true }));
+        g.xTicks.forEach(tk => txt(g.sx(tk.left), py + ph - 6 * k, tk.label, 11.5 * k, { fill: th.tertiary, a: 'middle', mono: true }));
+
+        // Event pills + anchor pill + since badge
+        const pillY = g.sy(4), pillH = 22 * k;
+        o.events.forEach(ev => {
+            if (!ev.pill) return;
+            const cx = g.sx(ev.pill.cx), pw_ = tw(ev.pill.text, 11.5 * k, 0.56) + 26 * k;
+            add('rect', { x: cx - pw_ / 2, y: pillY, width: pw_, height: pillH, rx: pillH / 2, fill: th.surface3, stroke: th.border });
+            add('circle', { cx: cx - pw_ / 2 + 11 * k, cy: pillY + pillH / 2, r: 3 * k, fill: '#AEB8FE' });
+            txt(cx - pw_ / 2 + 19 * k, pillY + pillH / 2, ev.pill.text, 11.5 * k, { w: 500 });
+        });
+        if (o.anchor) {
+            const pw_ = tw(o.anchor.label, 11.5 * k, 0.56) + 24 * k;
+            const bx = o.anchor.flip ? g.sx(o.anchor.labelX) - pw_ : g.sx(o.anchor.labelX);
+            add('rect', { x: bx, y: pillY, width: pw_, height: pillH, rx: pillH / 2, fill: th.orange });
+            txt(bx + pw_ / 2, pillY + pillH / 2, o.anchor.label, 11.5 * k, { w: 500, fill: th.onOrange, a: 'middle' });
+            if (o.anchor.since) {
+                const s = o.anchor.since, sw = tw(s.text, 11.5 * k, 0.56) + 22 * k;
+                const sx_ = g.sx(s.x) - sw - 10 * k, sy_ = g.sy(s.y) - pillH * 1.3;
+                add('rect', { x: sx_, y: sy_, width: sw, height: pillH, rx: pillH / 2, fill: s.up ? th.pos : th.neg });
+                txt(sx_ + sw / 2, sy_ + pillH / 2, s.text, 11.5 * k, { w: 500, fill: th.bg, a: 'middle' });
+            }
+        }
+    };
+
+    const candlePlot = () => {
+        const { x: px, y: py, w: pw, h: ph } = plot;
+        const g = candleGeometry(lines[0], from, to, pw / k, ph / k, m.dt);
+        const label = (x: number, y: number, s: string, anchor?: string) =>
+            h('text', { x, y, fontSize: 11.5, fill: th.tertiary, textAnchor: anchor, dominantBaseline: 'central', style: { fontFamily: MONO } }, s);
+        // drawn in plot px (what the canvas uses), scaled and moved into place as one group
+        add('g', { transform: `translate(${px} ${py}) scale(${k})` },
+            ...g.yTicks.flatMap(tk => [h('line', { x1: g.l, x2: g.r, y1: tk.top, y2: tk.top, stroke: th.border, strokeDasharray: '2 4' }), label(0, tk.top, tk.label)]),
+            ...g.xTicks.map(tk => label(tk.left, ph / k - 6, tk.label, 'middle')),
+            ...g.bars.flatMap(b => {
+                const color = b.up ? th.pos : th.neg, x = b.x - g.bw / 2;
+                return [
+                    h('line', { x1: b.x, x2: b.x, y1: b.wick[0], y2: b.wick[1], stroke: color }),
+                    h('rect', { x, y: b.body[0], width: g.bw, height: b.body[1] - b.body[0], fill: color }),
+                ];
+            }),
+        );
+    };
+    switch (m.kind) {
+        case 'candles': candlePlot(); break;
+        case 'area': case 'pct': linePlot(); break;
+        default: assertNever(m.kind);
     }
 
     if (aside && spec.aside) {

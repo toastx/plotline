@@ -6,6 +6,11 @@
 export type Variant = "heat" | "hairline" | "report";
 
 /**
+ * How the series is drawn. `pct` (default) is % change from the start; `area` and `candles` need one series.
+ */
+export type ChartKind = "pct" | "area" | "candles";
+
+/**
  * Plot proportions; cosmetic only.
  */
 export type Aspect = "16:9" | "4:3" | "1:1";
@@ -40,7 +45,7 @@ export type LineStyle = "solid" | "dotted";
 
 export type SeriesTheme = { color?: string, line?: LineStyle, };
 
-export type Theme = { mode: ThemeMode, accent: string, series?: Array<SeriesTheme>, };
+export type Theme = { mode: ThemeMode, accent: string, series?: Array<SeriesTheme>, kind?: ChartKind, };
 
 /**
  * Stored, immutable-per-id description of a chart (what the LLM produces).
@@ -62,10 +67,8 @@ export type Resolution = "15m" | "hour" | "4h" | "day";
  * Onchain series carry real per-candle volume in USD (CoinGecko `currency=usd`), from the
  * token's single most liquid pool only, the same pool the prices come from. That is a share of
  * the token's total DEX volume (BONK: about half), not all pools combined.
- * Coin series are built from CoinGecko price samples only: o/h/l/c summarise the samples
- * inside the candle (flat when a candle holds a single sample, as at day resolution) and
- * `v` is always 0, because the coin feed only has a rolling 24h volume that cannot be split
- * per candle. Read coin volume from `Stats.volume_24h`.
+ * Coin series are CoinGecko's real OHLC (`/coins/{id}/ohlc/range`, hourly or daily), which has
+ * no volume: `v` is always 0 and `Stats.volume_24h` is 0 too.
  */
 export type Candle = [number, number, number, number, number, number];
 
@@ -93,7 +96,8 @@ export type WalletData = { trades: Array<Trade>, avg_buy_usd: number, realized_p
  * still forming and the window is a little under 24h of wall-clock time.
  * Onchain: the sum of the candle volumes in that window at the chosen resolution, so it covers
  * the token's most liquid pool only (matches the candles; the all-pools figure is higher).
- * Coins: the newest rolling-24h sample of CoinGecko's `total_volumes`, all markets combined.
+ * Coins: CoinGecko's current `/coins/markets` `total_volume` (all markets combined), whatever
+ * `range.to` is; 0 if that lookup fails. Candle `v` stays 0.
  */
 export type Stats = { last: number, change_pct: number, since_anchor_pct: number | null, volume_24h: number, };
 
@@ -108,6 +112,40 @@ export type ChartData = { resolution: Resolution, series: Array<SeriesData>, anc
 export type PreviewRequest = { prompt?: string, spec?: ChartSpec, };
 
 export type PreviewResponse = { spec: ChartSpec, data: ChartData, warnings: Array<string>, };
+
+/**
+ * Body of `POST /v1/charts/stats`: the chart whose series and range the stats follow.
+ */
+export type StatsRequest = { spec: ChartSpec, };
+
+/**
+ * Which tile strip a series gets.
+ */
+export type SeriesClass = "memecoin" | "stock" | "crypto";
+
+/**
+ * The tile values of one series. A value is `null` when CoinGecko has no data for it, or when
+ * the class has no such tile; never zero. P/E is not here: CoinGecko has no fundamentals.
+ */
+export type SeriesStats = { label: string, class: SeriesClass, 
+/**
+ * USD. Memecoins: all pools of the token; others: all markets.
+ */
+volume_24h: number | null, 
+/**
+ * Wallet count; memecoins on `HOLDERS_ALLOWLIST` only.
+ */
+holders: number | null, 
+/**
+ * Swaps in the last 24h across the token's top pools; memecoins only.
+ */
+txns_24h: number | null, 
+/**
+ * USD; stocks and crypto only.
+ */
+market_cap: number | null, };
+
+export type StatsResponse = { series: Array<SeriesStats>, };
 
 /**
  * Body of `POST /v1/charts`. `call` stamps the anchor server-side.

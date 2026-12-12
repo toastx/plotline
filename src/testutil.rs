@@ -48,6 +48,7 @@ async fn search(Query(q): Q) -> Json<Value> {
             coin("dogebonk", "DOBO", "DogeBonk", 2190),
         ],
         "eth" => vec![coin("ethereum", "ETH", "Ethereum", 2)],
+        "tslax" | "tesla xstock" => vec![coin("tesla-xstock", "TSLAX", "Tesla xStock", 341)],
         "wif" => vec![coin("dogwifcoin", "WIF", "dogwifhat", 188)],
         "btc" => vec![coin("bitcoin", "BTC", "Bitcoin", 1)],
         "paxg" => vec![coin("pax-gold", "PAXG", "PAX Gold", 60)],
@@ -62,6 +63,7 @@ async fn search(Query(q): Q) -> Json<Value> {
 async fn coin_detail(Path(id): Path<String>) -> Json<Value> {
     let platforms = match id.as_str() {
         "bonk" => json!({"solana": BONK, "ethereum": "0x1151"}),
+        "tesla-xstock" => json!({"solana": "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB"}),
         "novatti-australian-digital-dollar" => json!({"solana": NO_POOL_MINT}),
         "empty-coin" => json!({"solana": EMPTY_POOL_MINT}),
         "ethereum" => json!({"": "", "solana": null}),
@@ -77,7 +79,7 @@ async fn markets_images(Query(q): Q) -> Json<Value> {
         .get("ids")
         .map_or("bitcoin,ethereum", String::as_str)
         .split(',')
-        .map(|id| json!({"id": id, "image": format!("https://img.test/{id}.png")}))
+        .map(|id| json!({"id": id, "image": format!("https://img.test/{id}.png"), "total_volume": 5_000.0}))
         .collect();
     Json(Value::Array(rows))
 }
@@ -123,18 +125,26 @@ async fn ohlcv(
     Ok(Json(json!({"data": {"attributes": {"ohlcv_list": list}}})))
 }
 
-async fn market_chart(Query(q): Q) -> Json<Value> {
+/// `/coins/{id}/ohlc/range` like the real endpoint: `[ms, o, h, l, c]`, inclusive of `to`,
+/// 400 past 31 hourly / 180 daily days.
+async fn ohlc_range(Query(q): Q) -> Result<Json<Value>, StatusCode> {
     let (from, to): (i64, i64) = (q["from"].parse().unwrap_or(0), q["to"].parse().unwrap_or(0));
-    let pts: Vec<Value> = (from..to)
-        .step_by(3_600)
-        .map(|t| json!([t * 1000, 2.0 + (t % 7) as f64 * 0.01]))
+    let (step, max_days) = if q["interval"] == "daily" {
+        (86_400, 180)
+    } else {
+        (3_600, 31)
+    };
+    if to - from > max_days * 86_400 {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let rows: Vec<Value> = (from..=to)
+        .step_by(step)
+        .map(|t| {
+            let o = 2.0 + (t % 7) as f64 * 0.01;
+            json!([t * 1000, o, o + 0.05, o - 0.05, o + 0.02])
+        })
         .collect();
-    // rolling 24h totals: growing, so the newest sample is distinguishable
-    let vols: Vec<Value> = (from..to)
-        .step_by(3_600)
-        .map(|t| json!([t * 1000, 100.0 + ((t - from) / 3_600) as f64]))
-        .collect();
-    Json(json!({"prices": pts, "total_volumes": vols}))
+    Ok(Json(Value::Array(rows)))
 }
 
 fn trade(id: &str, buy: bool, ts: &str, amount: &str, price: &str) -> Value {
@@ -214,7 +224,7 @@ pub async fn mock_upstreams_counted() -> (String, Arc<AtomicUsize>) {
             .route("/search", get(search))
             .route("/coins/markets", get(markets_images))
             .route("/coins/{id}", get(coin_detail))
-            .route("/coins/{id}/market_chart/range", get(market_chart))
+            .route("/coins/{id}/ohlc/range", get(ohlc_range))
             .route("/onchain/networks/solana/tokens/{addr}", get(onchain_token))
             .route("/onchain/networks/solana/tokens/{addr}/ohlcv/{tf}", get(ohlcv))
             .route("/onchain/networks/solana/wallets/{w}/trades", get(wallet_trades))
@@ -252,6 +262,7 @@ fn config(llm_base: Option<String>) -> Config {
         #[cfg(debug_assertions)]
         auth_dev_user_id: Some(DEV_USER.into()),
         client_ip_header: None,
+        holders_allowlist: Default::default(),
         anon_preview_per_min: 10,
         port: 0,
     }
