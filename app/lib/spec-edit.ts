@@ -5,7 +5,7 @@ export const MAX_SERIES = 3;
 export const MAX_ANNOTATIONS = 20;
 export const MAX_TEXT = 120;
 export const MAX_ASIDE = 500;
-export const MAX_RANGE_MS = 730 * 864e5;
+const MAX_RANGE_MS = 730 * 864e5;
 export const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/; // Solana address
 
 /** A search result as a spec series: onchain tokens by mint, CEX coins by CoinGecko id. */

@@ -219,14 +219,7 @@ pub fn keyword_spec(prompt: &str, now: DateTime<Utc>) -> LlmSpec {
             (false, true) => Some(ThemeMode::Dark),
             _ => None,
         },
-        variant: ["heat", "hairline", "report"]
-            .iter()
-            .find(|k| has(k))
-            .map(|k| match *k {
-                "hairline" => Variant::Hairline,
-                "report" => Variant::Report,
-                _ => Variant::Heat,
-            }),
+        variant: Variant::ALL.into_iter().find(|v| has(v.name())),
         ..LlmSpec::default()
     }
 }

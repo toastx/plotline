@@ -6,14 +6,14 @@ export const RATIO = { '16:9': 16 / 9, '4:3': 4 / 3, '1:1': 1 } as const satisfi
 /** Every aspect, in toggle order. */
 export const ASPECTS = Object.keys(RATIO) as Aspect[];
 /** Share of the inner width the aside panel takes; the canvas embed sizes its CSS panel with the same number. */
-export const ASIDE_SHARE = 0.3;
+const ASIDE_SHARE = 0.3;
 
 /** Width cap of the canvas card (builder, share page, embed); the height follows from the aspect. */
 export const CARD_W = 960;
 /** The builder's card is larger: it has the room, and the annotations drawer opens over it. */
 export const BUILDER_W = 1200;
 
-export type Box = { x: number; y: number; w: number; h: number };
+type Box = { x: number; y: number; w: number; h: number };
 
 /** Card height for a width: fixed width in, height from the ratio. */
 export const heightFor = (width: number, aspect: Aspect) => Math.round(width / RATIO[aspect]);

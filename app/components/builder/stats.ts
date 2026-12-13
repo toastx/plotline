@@ -1,6 +1,4 @@
-import type { ChartData, ChartSpec, SeriesClass, SeriesStats } from '@plotline/types';
-import { fmtDay, fmtPct } from '../../lib/charts/model';
-import { rangeLabel } from '../../lib/spec-edit';
+import type { SeriesClass, SeriesStats } from '@plotline/types';
 
 /** One stat tile: a label and one row per token (a lone row has no symbol). */
 export type Tile = { label: string; rows: { symbol?: string; value: string }[] };
@@ -12,7 +10,7 @@ type StatKey = 'volume_24h' | 'holders' | 'txns_24h' | 'market_cap';
 // Memecoin volume is DEX-only (all pools of the token), so the label never claims to be an aggregate
 const LABELS: Record<StatKey, string> = { volume_24h: 'Volume · 24h', holders: 'Holders', txns_24h: 'Txns · 24h', market_cap: 'Market cap' };
 /** Tiles per class of the first series. No P/E: there is no data source for it. */
-export const TILE_SET = {
+const TILE_SET = {
     memecoin: ['volume_24h', 'holders', 'txns_24h'],
     stock: ['volume_24h', 'market_cap'],
     crypto: ['volume_24h', 'market_cap'],
@@ -29,12 +27,4 @@ export const formatStat = (value: number | null, usd: boolean) => (value === nul
 export function statTiles(series: readonly SeriesStats[]): Tile[] {
     if (!series.length) return [];
     return TILE_SET[series[0].class].map(key => ({ label: LABELS[key], rows: series.map(s => ({ symbol: s.label, value: formatStat(s[key], USD.has(key)) })) }));
-}
-
-/** The small tile set for forex: the range and the change over it, both from the loaded chart (nothing from the stats endpoint). */
-export function forexTiles(spec: ChartSpec, data: ChartData): Tile[] {
-    return [
-        { label: 'Range', rows: [{ value: rangeLabel(spec.range, fmtDay) }] },
-        { label: 'Change', rows: data.series.map(s => ({ symbol: s.label, value: s.candles.length > 1 ? fmtPct((s.candles[s.candles.length - 1][4] / s.candles[0][4] - 1) * 100) : '—' })) },
-    ];
 }

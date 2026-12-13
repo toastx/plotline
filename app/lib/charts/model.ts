@@ -5,7 +5,7 @@ import type { AnchorKind, Candle, ChartData, ChartKind, ChartSpec } from '@plotl
 
 // ---------- price formatting ----------
 /** A run of text, or a subscript run (sub-cent zero count: 0.0₄101 is `['$0.0', {sub:'4'}, '101']`). */
-export type Part = string | { sub: string };
+type Part = string | { sub: string };
 
 const subDigits = '₀₁₂₃₄₅₆₇₈₉';
 export const partsText = (p: Part[]) => p.map(x => typeof x === 'string' ? x : [...x.sub].map(d => subDigits[+d]).join('')).join('');
@@ -60,7 +60,7 @@ export function nice(lo: number, hi: number, n: number) {
 }
 
 // ---------- time formatting (always UTC, so server and browser agree) ----------
-export const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const D = (t: number) => new Date(t * 1000);
 const p2 = (n: number) => String(n).padStart(2, '0');
 export const fmtDay = (t: number) => `${MON[D(t).getUTCMonth()]} ${D(t).getUTCDate()}`;
@@ -107,24 +107,21 @@ export const thin = (n: number, max: number) => {
 // `spec.theme.kind` picks the drawing; absent means `pct` for several series, `area` for one. `candles` draws the first series only.
 export const assertNever = (x: never): never => { throw new Error(`unhandled chart kind: ${String(x)}`); };
 
-export type Line = {
+type Line = {
     label: string;
     /** CoinGecko logo URL, when the API found one. */
     image?: string;
     t: number[];
     c: number[];   // close price, USD
-    y: number[];   // chart-space value: price for one series, % change since the line's first close for several
-    base: number;
     ohlc: Candle[];
 };
-export type Mark = { t: number; v: number; price: number };
-export type WalletSummary = { buys: number; sells: number; realized: number; unrealized: number; avgBuy: number };
+type Mark = { t: number; price: number };
+type WalletSummary = { buys: number; sells: number; realized: number; unrealized: number; avgBuy: number };
 export type Model = {
     spec: ChartSpec;
     data: ChartData;
     kind: ChartKind;
     lines: Line[];
-    pct: boolean;
     t0: number;
     t1: number;
     /** Average candle spacing of the primary series, seconds. */
@@ -134,9 +131,6 @@ export type Model = {
     /** One marker per (candle, side); `usd` is the summed trade size. */
     trades: (Mark & { kind: 'buy' | 'sell'; usd: number })[];
     wallet?: WalletSummary;
-    avgBuy?: Mark;
-    /** Chart-space value of a price on line `i`. */
-    val: (i: number, price: number) => number;
 };
 
 const cache = new WeakMap<ChartData, Model>();
@@ -151,18 +145,16 @@ export function buildModel(spec: ChartSpec, data: ChartData): Model {
 
     const lines: Line[] = data.series.map(s => {
         const c = s.candles.map(k => k[4]);
-        return { label: s.label, image: s.image, t: s.candles.map(k => k[0]), c, y: c, base: c[0], ohlc: s.candles };
+        return { label: s.label, image: s.image, t: s.candles.map(k => k[0]), c, ohlc: s.candles };
     });
     const primary = lines[0];
     if (!primary || primary.t.length < 2) throw new RangeError('chart data needs at least 2 candles');
     const pct = lines.length > 1;
-    if (pct) for (const l of lines) l.y = l.c.map(v => (v / l.base - 1) * 100);
-    const val = (i: number, price: number) => pct ? (price / lines[i].base - 1) * 100 : price;
 
     const t0 = Math.min(...lines.map(l => l.t[0])), t1 = Math.max(...lines.map(l => l.t[l.t.length - 1]));
     const dt = (primary.t[primary.t.length - 1] - primary.t[0]) / (primary.t.length - 1);
     const inRange = (t: number) => t >= t0 - dt && t <= t1 + dt;
-    const onLine = (i: number, t: number): Mark => { const j = nearest(lines[i].t, t); return { t: lines[i].t[j], v: lines[i].y[j], price: lines[i].c[j] }; };
+    const onLine = (i: number, t: number): Mark => { const j = nearest(lines[i].t, t); return { t: lines[i].t[j], price: lines[i].c[j] }; };
 
     const events = data.events.filter(e => inRange(e.t)).sort((a, b) => a.t - b.t)
         .map(e => ({ ...onLine(0, e.t), label: e.label, short: e.short }));
@@ -176,16 +168,14 @@ export function buildModel(spec: ChartSpec, data: ChartData): Model {
         if (at === undefined) { slot.set(key, trades.length); trades.push({ ...onLine(wi, tr.t), kind: tr.kind, usd: tr.usd }); }
         else trades[at].usd += tr.usd;
     }
-    const avg = data.wallet?.avg_buy_usd;
 
     const model: Model = {
-        spec, data, lines, pct, t0, t1, dt, events, trades, val, kind: spec.theme.kind ?? (pct ? 'pct' : 'area'),
+        spec, data, lines, t0, t1, dt, events, trades, kind: spec.theme.kind ?? (pct ? 'pct' : 'area'),
         anchor: data.anchor && { ...onLine(0, data.anchor.t), price: data.anchor.price, kind: data.anchor.kind },
         wallet: data.wallet && {
             buys: data.wallet.trades.filter(t => t.kind === 'buy').length, sells: data.wallet.trades.filter(t => t.kind === 'sell').length,
             realized: data.wallet.realized_pnl_usd, unrealized: data.wallet.unrealized_pnl_usd, avgBuy: data.wallet.avg_buy_usd,
         },
-        avgBuy: avg && avg > 0 ? { t: t0, v: val(wi, avg), price: avg } : undefined,
     };
     cache.set(data, model);
     return model;

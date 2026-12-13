@@ -3,11 +3,12 @@
 // Geometry comes from lib/charts/plotline.ts, recomputed per frame for the visible window (series rebased at its left edge).
 import Image from 'next/image';
 import { AlignLeft, ChartSpline, Download, Pencil, Sparkles, Wallet } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { ChartData, ChartSpec } from '@plotline/types';
-import { assertNever, buildModel, fmtDay, fmtPct, fmtPrice, fmtSignedUsd, lowerBound, nearest, partsText, timeTicks } from '@/lib/charts/model';
+import { assertNever, buildModel, fmtDay, fmtPct, fmtPrice, fmtSignedUsd, nearest, partsText, timeTicks } from '@/lib/charts/model';
 import {
-    PAD, anchorLevel, candleGeometry, fmtHoverDate, geometry, hoverAt, lineRefs, overlays, pctOf, priceTicks, rangeFrom, tooltipPos, visibleRanges, windowLines,
+    PAD, anchorLevel, candleGeometry, fmtHoverDate, geometry, hoverAt, isSeriesVariant, lineRefs, maxPoints, overlays, pctOf, priceTicks, rangeFrom,
+    seriesFill, seriesPaths, seriesStroke, thinLine, tooltipPos, visibleRanges, windowLines,
 } from '@/lib/charts/plotline';
 import { CARD_W, RATIO } from '@/lib/charts/layout';
 import { MAX_ASIDE, MAX_TEXT } from '@/lib/spec-edit';
@@ -15,7 +16,7 @@ import '@/components/charts/plotline.css';
 import { kit } from './canvasKit';
 import { fitY, useCanvasView, type Frame } from './useCanvasView';
 
-export type PlotlineChartProps = {
+type PlotlineChartProps = {
     spec: ChartSpec;
     data: ChartData;
     /** Show the plotline wordmark in the footer. */
@@ -27,8 +28,6 @@ export type PlotlineChartProps = {
     showTitle?: boolean;
     /** Click on the plot (not a drag) reports the time under the pointer, e.g. to add an annotation there. */
     onPlotClick?: (t: number) => void;
-    /** Static hover (unix seconds), shown until the pointer moves over the plot. */
-    hoverT?: number;
     /** Text for the hint pill next to the hover point, e.g. "Hover to inspect". */
     hoverHint?: string;
     /** Play the arrival: the chart wipes in left to right, the readouts settle. */
@@ -46,10 +45,8 @@ export type PlotlineChartProps = {
     /** Chart id: enables the download button (the PNG card from /api/render). */
     chartId?: string;
     showReadouts?: boolean;
-    showFooter?: boolean;
     /** No background and no border, to sit on any page. */
     transparent?: boolean;
-    borderless?: boolean;
     /** Width cap of the card (default `CARD_W`). */
     maxWidth?: number;
 };
@@ -61,8 +58,8 @@ const Y_EASE = 14;
 const mix = (c: string, pct: number) => `color-mix(in srgb, ${c} ${pct}%, transparent)`;
 
 export default function MultiLayerCanvas({
-    spec, data, wordmark = false, tag, subtitle: subtitleProp, showTitle = true, onPlotClick, onNoteClick, onTitleChange, onAsideChange, hoverT, hoverHint, animateIn = false,
-    showToolbar = true, toolbarLead, chartId, showReadouts = true, showFooter = true, transparent = false, borderless = false, maxWidth = CARD_W,
+    spec, data, wordmark = false, tag, subtitle: subtitleProp, showTitle = true, onPlotClick, onNoteClick, onTitleChange, onAsideChange, hoverHint, animateIn = false,
+    showToolbar = true, toolbarLead, chartId, showReadouts = true, transparent = false, maxWidth = CARD_W,
 }: PlotlineChartProps) {
     const m = useMemo(() => buildModel(spec, data), [spec, data]);
     const ranges = useMemo(() => visibleRanges(m), [m]);
@@ -113,17 +110,11 @@ export default function MultiLayerCanvas({
         const cs = getComputedStyle(plot);
         const css = (n: string) => cs.getPropertyValue(n).trim();
         const col = (c: string) => (c.startsWith('var(') ? css(c.slice(4, -1)) : c);
-        const { seg, box, dot, text, width } = kit(ctx);
+        const { seg, box, dot, text, width, pattern } = kit(ctx);
         const k = Math.min(1, (now - born.current) / ARRIVE_MS);
         // The visible slice (one point past each edge) feeds the y range; the values themselves stay those of `lines`.
-        // Thinned here, to at most W/2 points on a fixed index grid, so panning never changes which candles are sampled.
-        const vis = lines.map(l => {
-            const lo = Math.min(Math.max(0, lowerBound(l.t, a) - 1), l.t.length - 2), hi = Math.max(lo + 2, Math.min(l.t.length, lowerBound(l.t, b) + 1));
-            const step = Math.max(1, Math.ceil((hi - lo) / (Math.ceil(W / 2) - 3))), idx: number[] = [];
-            for (let j = lo - (lo % step); j < hi; j += step) idx.push(j);
-            if (idx[idx.length - 1] !== hi - 1) idx.push(hi - 1);
-            return { ...l, t: idx.map(j => l.t[j]), c: idx.map(j => l.c[j]), pct: idx.map(j => l.pct[j]) };
-        });
+        // Thinned here, on a fixed index grid, so panning never changes which candles are sampled.
+        const vis = lines.map(l => thinLine(l, a, b, maxPoints(variant, W)));
         const inView = (x: number) => x >= a && x <= b;
         let lo = 0, hi = 0;
         for (const v of [...vis.flatMap(l => l.pct), ...lineRefs(m, lines)]) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
@@ -135,6 +126,7 @@ export default function MultiLayerCanvas({
         const eps = (hi - lo) * 1e-3, settling = Math.abs(lo - y.min) > eps || Math.abs(hi - y.max) > eps;
         const manual = yAdj.s !== 1 || yAdj.d !== 0;   // the user scaled or scrolled y: it overrides the auto range
         const g = geometry(vis, a, b, W, H, [y.min, y.max], activeIdx, manual ? fitY(y.min, y.max, yAdj) : undefined);
+        const paths = seriesPaths(vis, g, variant);
         const lastT = lines[0].t[lines[0].t.length - 1];
         const pillFont = `500 12px ${css('--font-sans')}`;
         const o = overlays({ ...m, anchor: m.anchor && inView(m.anchor.t) ? m.anchor : undefined, events: [], trades: m.trades.filter(e => inView(e.t)) }, lines, g);
@@ -150,7 +142,7 @@ export default function MultiLayerCanvas({
         }).filter(n => n.y <= 4 + 3 * 28);   // four rows at most
         pills.current = [];
 
-        const ht = dragging ? null : ptr !== null ? at(ptr) : hoverT !== undefined ? Math.min(Math.max(hoverT, a), b) : null;
+        const ht = dragging ? null : ptr !== null ? at(ptr) : null;
         const h = ht === null ? null : hoverAt(lines, g, ht, activeIdx);
 
         const hair = css('--border-hairline'), dim = css('--text-tertiary'), bg = css('--bg-canvas'), ink = css('--text-primary');
@@ -178,8 +170,8 @@ export default function MultiLayerCanvas({
             seg(g.l, g.bottom, g.r, g.bottom, hair);
             xTicks.forEach(x => seg(x.left, g.top, x.left, g.bottom, hair, [3, 3]));
         }
-        if (variant !== 'hairline') yTicks.forEach(y => seg(g.l, y.top, g.r, y.top, hair, [2, 4]));
-        seg(g.l, g.zeroY, g.r, g.zeroY, dim, [2, 4], 0.35);
+        if (variant !== 'hairline' && variant !== 'steps') yTicks.forEach(y => seg(g.l, y.top, g.r, y.top, hair, [2, 4]));
+        if (variant !== 'steps') seg(g.l, g.zeroY, g.r, g.zeroY, dim, [2, 4], 0.35);
 
         ctx.save();
         ctx.beginPath(); ctx.rect(g.l, manual ? g.top : 0, g.r - g.l, manual ? g.bottom - g.top : H); ctx.clip();
@@ -193,6 +185,17 @@ export default function MultiLayerCanvas({
             const { t } = vis[activeIdx], area = new Path2D(g.paths[activeIdx]), first = t[0], last = t[t.length - 1];
             area.lineTo(g.x(last), thr); area.lineTo(g.x(first), thr); area.closePath();
             ctx.fillStyle = shade; ctx.fill(area);
+        } else if (isSeriesVariant(variant)) {
+            drawOrder.forEach(i => {
+                const f = seriesFill(variant, i === activeIdx, colors[i], ink);
+                if (!f) return;
+                if (f.kind === 'fade') {
+                    const fade = ctx.createLinearGradient(0, g.top, 0, g.bottom);
+                    fade.addColorStop(0, mix(f.color, f.top * 100)); fade.addColorStop(1, mix(f.color, f.bottom * 100));
+                    ctx.fillStyle = fade;
+                } else ctx.fillStyle = pattern(f.kind, f.color, f.alpha);
+                ctx.fill(new Path2D(paths[i].area));
+            });
         } else {
             shade.addColorStop(0, mix(main, variant === 'report' ? 16 : 26)); shade.addColorStop(1, mix(main, variant === 'report' ? 0 : 2));
             ctx.fillStyle = shade; ctx.fill(new Path2D(g.areaPath));
@@ -205,9 +208,12 @@ export default function MultiLayerCanvas({
         heatStroke.addColorStop(0, pos); heatStroke.addColorStop(off, pos); heatStroke.addColorStop(off, '#FF8600'); heatStroke.addColorStop(1, neg);
         drawOrder.forEach(i => {   // back to front so the focused series sits on top
             const on = i === activeIdx;
-            ctx.setLineDash(lines[i].line === 'dotted' ? [1.5, 5] : []);
-            ctx.strokeStyle = heat && on ? heatStroke : colors[i]; ctx.lineWidth = on ? w : 1.5; ctx.globalAlpha = on ? 1 : 0.62;
-            ctx.stroke(new Path2D(g.paths[i]));
+            const s = isSeriesVariant(variant)
+                ? { ...seriesStroke(variant, on, colors[i], ink, dim), alpha: 1 }
+                : { color: heat && on ? heatStroke : colors[i], width: on ? w : 1.5, alpha: on ? 1 : 0.62, dash: lines[i].line === 'dotted' ? [1.5, 5] : [] };
+            ctx.setLineDash(s.dash);
+            ctx.strokeStyle = s.color; ctx.lineWidth = s.width; ctx.globalAlpha = s.alpha;
+            ctx.stroke(new Path2D(paths[i].d));
         });
         ctx.setLineDash([]); ctx.globalAlpha = 1;
         notes.forEach(n => dot(n.ex, n.ey, 4, colors[0], bg, 1.5));
@@ -328,7 +334,7 @@ export default function MultiLayerCanvas({
     };
 
     return (
-        <div className={`pl pl-card${transparent ? ' pl-card--clear' : ''}${borderless ? ' pl-card--borderless' : ''}`} data-theme={spec.theme.mode}
+        <div className={`pl pl-card${transparent ? ' pl-card--clear' : ''}`} data-theme={spec.theme.mode} data-variant={variant}
             style={{ aspectRatio: RATIO[spec.aspect], maxWidth, marginInline: 'auto' }}>
             <div className="pl-row">
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, minWidth: 0 }}>
@@ -370,8 +376,8 @@ export default function MultiLayerCanvas({
                 {lines.map((l, i) => {
                     const body = (
                         <>
-                            <span className="pl-sym"><span className="pl-dot" style={{ background: l.color }} />{l.image && <Image src={l.image} alt="" width={16} height={16} unoptimized />}{l.label}</span>
-                            <span style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
+                            <span className="pl-sym"><span className="pl-dot" data-on={i === activeIdx || undefined} style={{ '--c': l.color } as CSSProperties} />{l.image && <Image src={l.image} alt="" width={16} height={16} unoptimized />}{l.label}</span>
+                            <span className="pl-figures">
                                 <span className="pl-price">
                                     <span className="pl-price-dim">{l.price.muted}</span>{l.price.strong}<span className="pl-price-dim">{l.price.tail}</span>
                                 </span>
@@ -405,10 +411,10 @@ export default function MultiLayerCanvas({
                 </div>
             </div>
 
-            {showFooter && <div className="pl-footer">
+            <div className="pl-footer">
                 <span className="pl-credit">Data by CoinGecko</span>
                 {wordmark && <a className="pl-mark" href="/" target="_top"><ChartSpline size={15} color={activeLine.color} />plotline</a>}
-            </div>}
+            </div>
         </div>
     );
 }

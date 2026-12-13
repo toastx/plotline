@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type CSSProperties, type ReactNode, type 
 import { ArrowUp, ChevronLeft, ChevronRight } from 'lucide-react';
 import './ui.css';
 
-export type PromptMark = { from: string; to: string };
+type PromptMark = { from: string; to: string };
 
 /** Sentence input. Names in `tickers` get the soft highlight pill; `marks` show a typo underlined with its "→ BONK" correction. */
 export function PromptInput({ value, onChange, onSubmit, tickers = [], marks = [], placeholder = 'BONK vs WIF since October', disabled, autoFocus, style, ariaLabel = 'Describe your chart', formRef }: {
@@ -94,7 +94,7 @@ export function AccentPicker({ value, onChange, compact }: { value: string; onCh
 }
 
 const PRESETS = ['7D', '30D', '90D', '1Y', '2Y', 'Live'] as const;
-export type RangePreset = (typeof PRESETS)[number];
+type RangePreset = (typeof PRESETS)[number];
 const DOW = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 const iso = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : '');
 

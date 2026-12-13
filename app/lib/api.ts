@@ -21,7 +21,7 @@ export class PlotlineApiError extends Error {
 
 function env(name: 'API_URL' | 'INTERNAL_API_KEY') {
     const v = process.env[name];
-    if (!v) throw new Error(`${name} is not set (see web/.env.example)`);
+    if (!v) throw new Error(`${name} is not set (see app/.env.example)`);
     return v;
 }
 

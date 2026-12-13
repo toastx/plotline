@@ -1,8 +1,8 @@
 import { expectTypeOf, test } from 'vitest';
 import type { Aspect, ChartSpec, Variant } from '@plotline/types';
 
-test('only heat, hairline and report remain', () => {
-    expectTypeOf<Variant>().toEqualTypeOf<'heat' | 'hairline' | 'report'>();
+test('the six variants and nothing from the old styles', () => {
+    expectTypeOf<Variant>().toEqualTypeOf<'heat' | 'hairline' | 'report' | 'layers' | 'steps' | 'bench'>();
     expectTypeOf<'paper' | 'candle' | 'split'>().not.toExtend<Variant>();
     expectTypeOf<ChartSpec['variant']>().toEqualTypeOf<Variant>();
 });

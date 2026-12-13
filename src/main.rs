@@ -68,10 +68,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let state = routes::AppState::new(config, cg, pool)?;
     // Without a database there is nothing to cache into, so only requests fetch.
-    let scheduler = match state.db {
-        Some(_) => Some(prices::start(state.clone()).await?),
-        None => None,
-    };
+    let refresher = state.db.is_some().then(|| prices::start(state.clone()));
     let app = routes::router(state)?
         .layer(middleware::from_fn(error::error_envelope))
         .layer(
@@ -102,8 +99,8 @@ async fn main() -> anyhow::Result<()> {
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(shutdown_signal())
         .await?;
-    if let Some(mut scheduler) = scheduler {
-        scheduler.shutdown().await?;
+    if let Some(refresher) = refresher {
+        refresher.abort();
     }
     if let Some(pool) = pool_handle {
         pool.close().await;

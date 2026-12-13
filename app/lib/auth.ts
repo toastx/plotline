@@ -14,7 +14,7 @@ let client: SupabaseClient | null | undefined;
 /** The shared browser client, or null when the Supabase env vars are not set (the app then only has the dev path). */
 export const supabase = () => (client ??= LOGIN_CONFIGURED ? createBrowserClient(SUPABASE_URL as string, SUPABASE_KEY as string) : null);
 
-export type AuthState = { status: 'loading' | 'out' | 'in'; label?: string };
+type AuthState = { status: 'loading' | 'out' | 'in'; label?: string };
 
 const short = (a: string) => (a.length > 12 ? `${a.slice(0, 4)}…${a.slice(-4)}` : a);
 function labelOf(u: User): string {

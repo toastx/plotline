@@ -6,7 +6,7 @@ use axum::{Json, extract::State};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Deserialize;
 use sqlx::{PgPool, types::Json as Jsonb};
-use tokio_cron_scheduler::{Job, JobScheduler};
+use tokio::{task::JoinHandle, time::MissedTickBehavior};
 
 use crate::{
     api::{
@@ -45,8 +45,7 @@ pub fn xstock_coin_id(symbol: &str) -> Option<&'static str> {
         .map(|(_, id)| id)
 }
 
-/// Seconds-first cron: at :00 and :30 of every minute.
-const CRON: &str = "0/30 * * * * *";
+const REFRESH_EVERY: Duration = Duration::from_secs(30);
 /// Stored rows older than this are refreshed by the request that sees them.
 const MAX_AGE: TimeDelta = TimeDelta::seconds(10);
 const LIVE_TTL: Duration = Duration::from_secs(5);
@@ -310,29 +309,26 @@ async fn seed_logos(state: &AppState) {
     }
 }
 
-/// Starts the 30-second refresh job (and seeds the logos once now); call `shutdown()` on the
-/// result to stop it.
-pub async fn start(state: AppState) -> anyhow::Result<JobScheduler> {
+/// Starts the 30-second refresh loop (and seeds the logos once now); `abort()` the handle to stop it.
+pub fn start(state: AppState) -> JoinHandle<()> {
     let seed_state = state.clone();
     tokio::spawn(async move { seed_logos(&seed_state).await });
-    let scheduler = JobScheduler::new().await?;
-    scheduler
-        .add(Job::new_async(CRON, move |_, _| {
-            let state = state.clone();
-            Box::pin(async move {
-                // Skip while the previous tick (or a stale request) is still fetching.
-                let Ok(_flight) = state.price_flight.try_lock() else {
-                    return;
-                };
-                if let Err(e) = refresh(&state).await {
-                    tracing::error!(error = %e, "price refresh failed, keeping previous rows");
-                }
-                seed_logos(&state).await;
-            })
-        })?)
-        .await?;
-    scheduler.start().await?;
-    Ok(scheduler)
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(REFRESH_EVERY);
+        tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        tick.tick().await; // the first tick is immediate; the first refresh is one period away
+        loop {
+            tick.tick().await;
+            // Skip while the previous tick (or a stale request) is still fetching.
+            let Ok(_flight) = state.price_flight.try_lock() else {
+                continue;
+            };
+            if let Err(e) = refresh(&state).await {
+                tracing::error!(error = %e, "price refresh failed, keeping previous rows");
+            }
+            seed_logos(&state).await;
+        }
+    })
 }
 
 #[cfg(test)]
