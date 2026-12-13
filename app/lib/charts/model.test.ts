@@ -41,13 +41,13 @@ test('events and trades snap to candles, out-of-range ones are dropped, same-can
         ] },
     } as never;
     const m = buildModel(spec, data);
-    assert.equal(m.pct, true);                       // two series compare as % change
+    assert.equal(m.kind, 'pct');                     // two series compare as % change
     assert.equal(m.events.length, 1);
     assert.equal(m.events[0].t, t0 + 3 * day);       // snapped to the candle
     assert.equal(m.trades.length, 2);                // 2 buys -> 1 marker, 1 sell -> 1 marker
     assert.equal(m.trades.find(t => t.kind === 'buy')?.usd, 2); // summed size
     assert.deepEqual([m.wallet?.buys, m.wallet?.sells], [2, 1]);
-    assert.equal(m.anchor?.v, (3 / 1 - 1) * 100);    // anchor in chart space (% since the series start)
+    assert.equal(m.anchor?.price, 3);
 });
 
 test('signed USD keeps tiny wallets readable', () => {

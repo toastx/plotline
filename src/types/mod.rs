@@ -15,12 +15,22 @@ pub enum Variant {
     Heat,
     Hairline,
     Report,
+    Layers,
+    Steps,
+    Bench,
 }
 
 impl Variant {
     /// Every variant, for the LLM schema and prompt. `name` is an exhaustive match, so adding a
     /// variant without a name fails to compile; the `variants_are_all_listed` test checks this list.
-    pub const ALL: [Self; 3] = [Self::Heat, Self::Hairline, Self::Report];
+    pub const ALL: [Self; 6] = [
+        Self::Heat,
+        Self::Hairline,
+        Self::Report,
+        Self::Layers,
+        Self::Steps,
+        Self::Bench,
+    ];
 
     /// The wire name, identical to the serde one.
     pub const fn name(self) -> &'static str {
@@ -28,6 +38,9 @@ impl Variant {
             Self::Heat => "heat",
             Self::Hairline => "hairline",
             Self::Report => "report",
+            Self::Layers => "layers",
+            Self::Steps => "steps",
+            Self::Bench => "bench",
         }
     }
 }
@@ -599,7 +612,7 @@ mod tests {
 
     #[test]
     fn variants_are_all_listed() {
-        assert_eq!(Variant::ALL.len(), 3);
+        assert_eq!(Variant::ALL.len(), 6);
         for (i, v) in Variant::ALL.iter().enumerate() {
             let json = serde_json::to_string(v).expect("serialize");
             assert_eq!(json, format!("\"{}\"", v.name()));

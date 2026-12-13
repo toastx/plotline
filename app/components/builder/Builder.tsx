@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Clock, Info, LayoutPanelLeft, Link as LinkIcon, Plus } from 'lucide-react';
+import { Clock, Info, Link as LinkIcon, Plus } from 'lucide-react';
 import type { ChartData, ChartSpec, PreviewResponse, SeriesSpec } from '@plotline/types';
 import MultiLayerCanvas from '@/components/dashboard/MultiLayerCanvas';
 import SiteHeader from '@/components/site/SiteHeader';
@@ -425,8 +425,6 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
                             </span>
                         )}
                         {locked && onHome && <Button variant="secondary" size="sm" icon={Plus} onClick={onHome}>New chart</Button>}
-                        {/* No editor page yet: the button holds its place in the row, disabled */}
-                        <Button variant="secondary" size="sm" icon={LayoutPanelLeft} disabled title="Coming soon">Open in editor</Button>
                         {dailyReached ? (
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '6px 14px', borderRadius: 16, background: 'var(--surface-2)', font: '400 13px/18px var(--font-sans)', maxWidth: 240 }}>
                                 <Clock size={16} style={{ flexShrink: 0 }} /><span>You&rsquo;ve made {me?.usage.charts_today ?? limit} of {limit ?? '…'} charts today. More in {hoursMinutes(dailyUntil ? (dailyUntil - Date.now()) / 1000 : secsToUtcMidnight())}.</span>

@@ -10,15 +10,13 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8080';
  * The only place the session token comes from: `Bearer dev` when NEXT_PUBLIC_DEV_AUTH=1 (override for local dev),
  * otherwise the Supabase access token (refreshed by the SDK when it has expired), or null when signed out.
  */
-export async function getAccessToken(): Promise<string | null> {
+async function getAccessToken(): Promise<string | null> {
     if (DEV_AUTH) return 'dev';
     return (await supabase()?.auth.getSession())?.data.session?.access_token ?? null;
 }
 
 /** A non-2xx API response (or a transport failure, `status` 0) in the API.md error shape. */
 export class ApiFailure extends Error {
-    readonly status: number;
-    readonly code: string;
     readonly reqId?: string;
     /** Present on `token_not_found`: the closest matches. */
     readonly candidates?: TokenResult[];
@@ -27,15 +25,10 @@ export class ApiFailure extends Error {
     /** Present on `rate_limited` and `quota_exceeded`: whole seconds until the call can succeed again. */
     readonly retryAfter?: number;
 
-    constructor(status: number, code: string, message: string, reqId?: string, candidates?: TokenResult[], query?: string, retryAfter?: number) {
+    constructor(readonly status: number, readonly code: string, message: string, extra: Pick<ApiFailure, 'reqId' | 'candidates' | 'query' | 'retryAfter'> = {}) {
         super(message);
         this.name = 'ApiFailure';
-        this.status = status;
-        this.code = code;
-        this.reqId = reqId;
-        this.candidates = candidates;
-        this.query = query;
-        this.retryAfter = retryAfter;
+        Object.assign(this, extra);
     }
 }
 
@@ -66,7 +59,9 @@ async function call<T>(path: string, signal: AbortSignal | undefined, json?: unk
         const body = (await res.json().catch(() => null)) as Partial<ApiError> | null;
         const e = body?.error;
         const header = Number(res.headers.get('Retry-After'));
-        throw new ApiFailure(res.status, e?.code ?? 'unknown', e?.message ?? res.statusText, e?.req_id, e?.candidates, e?.query, e?.retry_after ?? (header > 0 ? header : undefined));
+        throw new ApiFailure(res.status, e?.code ?? 'unknown', e?.message ?? res.statusText, {
+            reqId: e?.req_id, candidates: e?.candidates, query: e?.query, retryAfter: e?.retry_after ?? (header > 0 ? header : undefined),
+        });
     }
 }
 

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { buildModel } from './model.ts';
-import { anchorLevel, bucket, candleGeometry, geometry, hoverAt, lineRefs, overlays, rangeFrom, resolveSeriesColors, resolveSeriesStyles, timeAt, tooltipPos, visibleRanges, windowLines } from './plotline.ts';
+import { anchorLevel, bucket, candleGeometry, geometry, hoverAt, lineRefs, maxPoints, overlays, rangeFrom, resolveSeriesStyles, seriesPaths, stepPath, thinLine, tooltipPos, visibleRanges, windowLines } from './plotline.ts';
 
 const day = 86400, t0 = Date.UTC(2026, 8, 1) / 1000;
 const candles = (n: number, f: (i: number) => number) => Array.from({ length: n }, (_, i) => [t0 + i * day, f(i), f(i), f(i), f(i), 1] as [number, number, number, number, number, number]);
@@ -19,8 +19,6 @@ test('series are rebased to % change from the first close in the window', () => 
     assert.equal(all[1].color, '#FF8600');
     assert.equal(all[0].line, 'solid');
     assert.equal(all[1].line, 'dotted');
-    assert.deepEqual(resolveSeriesColors('#FF8600'), ['#FF8600', '#758BFD', 'var(--accent-ink)']);
-    assert.deepEqual(resolveSeriesColors('#4CE0B3'), ['#4CE0B3', '#758BFD', '#FF8600', 'var(--accent-ink)']);
     assert.deepEqual(resolveSeriesStyles({
         mode: 'dark',
         accent: '#4CE0B3',
@@ -100,17 +98,15 @@ test('toolbar ranges hide what the data cannot fill and window from the end', ()
 });
 
 test('hover snaps to the nearest series-1 candle and reports one % per series', () => {
-    const { m, lines, g } = world({});
-    const px = g.x(t0 + 10 * day) + 3, t = timeAt(g, m.t0, m.t1, px);
-    assert.ok(t !== null);
-    const h = hoverAt(lines, g, t as number);
+    const { lines, g } = world({});
+    const t = t0 + 10 * day + 3600;
+    const h = hoverAt(lines, g, t);
     assert.equal(h.t, t0 + 10 * day);
     assert.equal(h.date, 'Fri, Sep 11, 2026');
     assert.deepEqual(h.rows.map(r => r.label), ['A', 'B']);
     assert.equal(h.rows[0].value, '+100.0%');      // 1.0 -> 2.0
     assert.equal(h.rows[1].value, '−5.0%');
     assert.ok(h.hy2 !== undefined);
-    assert.equal(timeAt(g, m.t0, m.t1, g.l - 1), null);
 });
 
 test('tooltip sits right of the crosshair, flips at the edge and stays inside the plot', () => {
@@ -124,8 +120,7 @@ test('focus switches primary geometry and hover ring to the selected token', () 
     const g1 = geometry(lines, m.t0, m.t1, 800, 360, [], 1);
     assert.notEqual(g1.stems[5].y, g.stems[5].y);
     assert.equal(g1.peak.rawPrice, '$2.00');
-    const px = g1.x(t0 + 10 * day), t = timeAt(g1, m.t0, m.t1, px) as number;
-    const h1 = hoverAt(lines, g1, t, 1);
+    const h1 = hoverAt(lines, g1, t0 + 10 * day, 1);
     assert.equal(h1.hy1, g1.y(lines[1].pct[10]));
     assert.equal(h1.ys[1].focus, true);
     assert.equal(h1.ys[0].focus, false);
@@ -183,4 +178,28 @@ test('the kind defaults by series count and the area kind carries the anchor lev
     const forced = buildModel({ ...(spec as object), theme: { ...(spec as { theme: object }).theme, kind: 'pct' } } as never, { ...(one as object) } as never);
     assert.equal(anchorLevel(forced, windowLines(forced, forced.t0)), undefined);
     assert.equal(buildModel({ ...(spec as object), theme: { ...(spec as { theme: object }).theme, kind: 'candles' } } as never, { ...(one as object) } as never).kind, 'candles');
+});
+
+test('thinLine samples a fixed index grid, so panning never regroups the candles', () => {
+    const m = buildModel(spec, data), [l] = windowLines(m, m.t0);
+    const a = thinLine(l, t0 + 4 * day, t0 + 24 * day, 5), b = thinLine(l, t0 + 5 * day, t0 + 25 * day, 5);
+        const idx = (x: { t: number[] }) => x.t.map(t => l.t.indexOf(t));
+    assert.deepEqual(idx(a), [0, 5, 10, 15, 20, 24]);   // multiples of 5, then the last point
+    assert.deepEqual(idx(b), [0, 5, 10, 15, 20, 25]);   // panned one candle: the same grid
+    assert.deepEqual(a.pct, a.t.map(t => l.pct[l.t.indexOf(t)]));
+    assert.equal(maxPoints('steps', 800), Math.ceil((800 - 52 - 12) / 14));
+    assert.equal(maxPoints('heat', 800), 397);
+});
+
+test('stepPath holds each level, then jumps (ease 0) or eases with horizontal tangents', () => {
+    const pts: [number, number][] = [[0, 10], [100, 50], [200, 30]];
+    assert.equal(stepPath(pts, 0), 'M0.0 10.0H100.0C100.0 10.0 100.0 50.0 100.0 50.0H200.0C200.0 50.0 200.0 30.0 200.0 30.0');
+    assert.equal(stepPath(pts, 0.3), 'M0.0 10.0H70.0C85.0 10.0 85.0 50.0 100.0 50.0H170.0C185.0 50.0 185.0 30.0 200.0 30.0');
+});
+
+test('seriesPaths closes each step line down to the plot bottom', () => {
+    const { lines, g } = world({}), [p] = seriesPaths(lines, g, 'steps');
+    assert.ok(p.d.startsWith('M') && p.area.startsWith(p.d));
+    assert.ok(p.area.endsWith(`L${g.x(lines[0].t[lines[0].t.length - 1]).toFixed(1)} ${g.bottom.toFixed(1)}L${g.l.toFixed(1)} ${g.bottom.toFixed(1)}Z`));
+    assert.equal(seriesPaths(lines, g, 'layers')[1].d, g.paths[1]);
 });

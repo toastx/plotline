@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 import { prefersReducedMotion } from './fx';
 
 /** Shape of the price line (fractions of the canvas) and of the soft mask that keeps it quiet behind the headline. */
-export type Field = { y0: number; rise: number; maskY: number; maskW: number; maskH: number; endU: number };
+type Field = { y0: number; rise: number; maskY: number; maskW: number; maskH: number; endU: number };
 
 export const HERO_FIELD: Field = { y0: 0.7, rise: 0.46, maskY: 0.3, maskW: 0.5, maskH: 0.24, endU: 0.95 };
 export const CLOSE_FIELD: Field = { y0: 0.82, rise: 0.5, maskY: 0.42, maskW: 0.42, maskH: 0.3, endU: 0.86 };

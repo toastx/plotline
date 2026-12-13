@@ -3,7 +3,7 @@
 /**
  * Visual style only; every variant supports every feature.
  */
-export type Variant = "heat" | "hairline" | "report";
+export type Variant = "heat" | "hairline" | "report" | "layers" | "steps" | "bench";
 
 /**
  * How the series is drawn. `pct` (default) is % change from the start; `area` and `candles` need one series.

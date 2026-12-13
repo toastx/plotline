@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { AlignLeft, Calendar, ChartColumn, MapPin, MessageSquare, Palette, Plus, Wallet, X } from 'lucide-react';
+import { AlignLeft, Calendar, ChartColumn, MapPin, MessageSquare, Palette, Plus, Wallet } from 'lucide-react';
 import type { AnchorKind, ChartSpec, LineStyle, SeriesSpec, SeriesTheme, TokenResult, Variant } from '@plotline/types';
 import { Button, Chip, TextField, TokenLogo } from '@/components/ui/core';
 import { AccentPicker, DateRangePicker, SegmentedControl, Toggle } from '@/components/ui/forms';
@@ -19,7 +19,7 @@ export type Edit = (fn: (s: ChartSpec) => ChartSpec) => void;
 export type OpenKey = 'style' | 'range' | 'rangeTop' | 'anchor' | 'notes' | 'wallet' | 'theme' | 'add' | `swap:${number}` | null;
 
 // `satisfies` fails to compile when a variant is added to the generated type and not named here
-const VARIANT_NAMES = { heat: 'Heat', hairline: 'Hairline', report: 'Report' } satisfies Record<Variant, string>;
+const VARIANT_NAMES = { heat: 'Heat', hairline: 'Hairline', report: 'Report', layers: 'Layers', steps: 'Steps', bench: 'Bench' } satisfies Record<Variant, string>;
 const VARIANT_OPTIONS = (Object.keys(VARIANT_NAMES) as Variant[]).map(value => ({ value, label: VARIANT_NAMES[value] }));
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 

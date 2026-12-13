@@ -109,12 +109,19 @@ async fn fx_results(cg: &CoinGecko, q: &str) -> Result<Vec<TokenResult>, AppErro
         .collect())
 }
 
-/// An xStock ticker (`TSLAx`) is its CoinGecko coin, labelled as typed. Generic search would pick
-/// its Solana mint as an onchain token instead, and never needs to run for these.
-fn xstock(q: &str) -> Option<SeriesSpec> {
+/// Names that never go through search, where it would pick an unrelated Solana token: an xStock
+/// ticker (`TSLAx`) is its CoinGecko coin, labelled as typed; gold and silver are the gold-backed
+/// `tether-gold` and silver-backed `kinesis-silver` (longest `ohlc/range` history), labelled XAU and XAG.
+fn pinned(q: &str) -> Option<SeriesSpec> {
+    let q = q.trim_start_matches('$');
+    let (id, label) = match q.to_ascii_lowercase().as_str() {
+        "xau" | "gold" => ("tether-gold", "XAU"),
+        "xag" | "silver" => ("kinesis-silver", "XAG"),
+        _ => (xstock_coin_id(q)?, q),
+    };
     Some(SeriesSpec::Coin {
-        id: xstock_coin_id(q)?.to_owned(),
-        label: q.to_owned(),
+        id: id.to_owned(),
+        label: label.to_owned(),
     })
 }
 
@@ -145,7 +152,7 @@ async fn resolve_inner(cg: &CoinGecko, q: &str) -> Result<Resolved, AppError> {
             candidates: Vec::new(),
         });
     }
-    if let Some(series) = xstock(q) {
+    if let Some(series) = pinned(q) {
         return Ok(Resolved {
             series,
             coin_fallback: None,
@@ -176,7 +183,7 @@ async fn resolve_inner(cg: &CoinGecko, q: &str) -> Result<Resolved, AppError> {
 /// counts, anything else is `None` (not an error).
 pub async fn resolve_guess(cg: &CoinGecko, name: &str) -> Result<Option<Resolved>, AppError> {
     let q = name.trim();
-    if let Some(series) = xstock(q) {
+    if let Some(series) = pinned(q) {
         return Ok(Some(Resolved {
             series,
             coin_fallback: None,
@@ -338,6 +345,25 @@ mod tests {
             }
         );
         assert!(by_name.coin_fallback.is_none());
+    }
+
+    #[tokio::test]
+    async fn gold_and_silver_resolve_to_their_coin_without_a_search() {
+        for (typed, id, label) in [
+            ("XAU", "tether-gold", "XAU"),
+            ("$gold", "tether-gold", "XAU"),
+            ("Gold", "tether-gold", "XAU"),
+            ("xag", "kinesis-silver", "XAG"),
+            ("SILVER", "kinesis-silver", "XAG"),
+        ] {
+            let want = SeriesSpec::Coin {
+                id: id.into(),
+                label: label.into(),
+            };
+            assert_eq!(resolve(&offline(), typed).await.expect(typed).series, want, "{typed}");
+            let guess = resolve_guess(&offline(), typed).await.expect(typed);
+            assert_eq!(guess.expect("never a miss").series, want, "{typed} guess");
+        }
     }
 
     #[tokio::test]

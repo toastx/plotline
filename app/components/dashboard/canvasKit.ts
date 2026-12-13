@@ -16,5 +16,15 @@ export const kit = (ctx: CanvasRenderingContext2D) => ({
     text: (s: string, x: number, y: number, font: string, color: string, align: CanvasTextAlign = 'left') => {
         ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align; ctx.fillText(s, x, y);
     },
+    /** A repeating 6px tile as a fill: a dot grid or a hatch running down to the right. Drawn at device resolution so it stays crisp. */
+    pattern: (kind: 'dots' | 'hatch', color: string, alpha: number) => {
+        const dpr = ctx.getTransform().a, tile = document.createElement('canvas'), t = tile.getContext('2d') as CanvasRenderingContext2D;
+        tile.width = tile.height = Math.round(6 * dpr);
+        t.scale(dpr, dpr); t.globalAlpha = alpha; t.fillStyle = t.strokeStyle = color;
+        if (kind === 'dots') { t.beginPath(); t.arc(3, 3, 0.6, 0, Math.PI * 2); t.fill(); } else t.fillRect(0, 0, 1, 6);
+        const pat = ctx.createPattern(tile, 'repeat') as CanvasPattern;
+        pat.setTransform(new DOMMatrix().rotate(kind === 'hatch' ? -45 : 0).scale(1 / dpr));
+        return pat;
+    },
     width: (s: string, font: string) => { ctx.font = font; return ctx.measureText(s).width; },
 });

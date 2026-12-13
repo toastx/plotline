@@ -1,40 +1,22 @@
 // Geometry for the "Plotline" chart style (Claude Design: PlotlineChart.dc.html). Every series is drawn as
 // % change from its first close in the visible window, placed by time. Pure, so it runs under `node --test`.
-import type { Candle, LineStyle, Theme } from '@plotline/types';
+import type { Candle, LineStyle, Theme, Variant } from '@plotline/types';
 import { fmtAxis, fmtDay, fmtPct, fmtPctTick, fmtPrice, lowerBound, nearest, nice, partsText, splitPrice, thin, timeTicks, type Model } from './model.ts';
 
 /** Series 1 cornflower, 2 orange, 3 accent ink (design tokens; the dash pattern tells them apart too). */
-export const SERIES_COLORS = ['#758BFD', '#FF8600', 'var(--accent-ink)'];
+const SERIES_COLORS = ['#758BFD', '#FF8600', 'var(--accent-ink)'];
 const LEGACY_DEFAULT_ACCENT = '#4ADE80';
-
-/** Ordered series colors anchored by `accent` (falling back to cornflower for unset or legacy default). */
-export function resolveSeriesColors(accent?: string): string[] {
-    const primary = accent && accent.toUpperCase() !== LEGACY_DEFAULT_ACCENT ? accent : SERIES_COLORS[0];
-    return [primary, ...SERIES_COLORS.filter(c => c.toUpperCase() !== primary.toUpperCase())];
-}
 
 /** Per-series color and line pattern, honoring `theme.series` overrides with non-colliding defaults. */
 export function resolveSeriesStyles(theme?: Theme, count = 3): { color: string; line: LineStyle }[] {
     const raw0 = theme?.series?.[0]?.color ?? theme?.accent;
     const primary = raw0 && raw0.toUpperCase() !== LEGACY_DEFAULT_ACCENT ? raw0 : SERIES_COLORS[0];
-    const used = new Set<string>([primary.toUpperCase()]);
-    const defaults = [SERIES_COLORS[0], SERIES_COLORS[1], SERIES_COLORS[2]];
+    const used = new Set([primary.toUpperCase()]);
     return Array.from({ length: count }, (_, i) => {
-        let color: string;
-        if (i === 0) {
-            color = primary;
-        } else {
-            const custom = theme?.series?.[i]?.color;
-            if (custom) {
-                color = custom;
-            } else {
-                const fallback = defaults.find(c => !used.has(c.toUpperCase())) ?? SERIES_COLORS[i % SERIES_COLORS.length];
-                color = fallback;
-            }
-            used.add(color.toUpperCase());
-        }
-        const line: LineStyle = theme?.series?.[i]?.line ?? (i === 0 ? 'solid' : 'dotted');
-        return { color, line };
+        const color = i === 0 ? primary
+            : theme?.series?.[i]?.color || SERIES_COLORS.find(c => !used.has(c.toUpperCase())) || SERIES_COLORS[i % SERIES_COLORS.length];
+        used.add(color.toUpperCase());
+        return { color, line: theme?.series?.[i]?.line ?? (i === 0 ? 'solid' : 'dotted') };
     });
 }
 export const PAD = { l: 52, r: 12, t: 40, b: 28 };
@@ -113,6 +95,63 @@ export function geometry(lines: PlotLine[], from: number, to: number, W: number,
     return { x, y, l, r, top: PAD.t - 8, bottom, zeroY: y(0), yTicks, xTicks, paths, stems, areaPath, peak };
 }
 
+export type Pt = [number, number];
+
+/** The variants drawn as steps: one step per `px` of plot width, each level change easing over the last `ease` of its step (0 is a vertical jump). */
+export const STEP_LOOK: Partial<Record<Variant, { px: number; ease: number }>> = { steps: { px: 14, ease: 0 }, bench: { px: 40, ease: 0.3 } };
+
+/** Most points a line keeps in a `W`px-wide plot: about one per `px` for the step variants, else ~2 per px (plenty for a line). */
+export const maxPoints = (variant: Variant, W: number) => { const px = STEP_LOOK[variant]?.px; return px ? Math.ceil((W - PAD.l - PAD.r) / px) : Math.ceil(W / 2) - 3; };
+
+/**
+ * `l` cut to the points inside `a`..`b` (one past each edge) and thinned to at most `maxPts`.
+ * The samples sit on a fixed grid of source indices, so panning never changes which candles are used.
+ */
+export function thinLine(l: PlotLine, a: number, b: number, maxPts: number): PlotLine {
+    const lo = Math.min(Math.max(0, lowerBound(l.t, a) - 1), l.t.length - 2), hi = Math.max(lo + 2, Math.min(l.t.length, lowerBound(l.t, b) + 1));
+    const step = Math.max(1, Math.ceil((hi - lo) / maxPts)), idx: number[] = [];
+    for (let j = lo - (lo % step); j < hi; j += step) idx.push(j);
+    if (idx[idx.length - 1] !== hi - 1) idx.push(hi - 1);
+    return { ...l, t: idx.map(j => l.t[j]), c: idx.map(j => l.c[j]), pct: idx.map(j => l.pct[j]) };
+}
+
+/** Step-after path through `pts`: a level holds until the next x, then changes over the last `ease` of that interval along a cubic with horizontal tangents. */
+export function stepPath(pts: Pt[], ease: number): string {
+    const f = (n: number) => n.toFixed(1);
+    return pts.reduce((d, [x1, y1], i) => {
+        if (!i) return `M${f(x1)} ${f(y1)}`;
+        const [x0, y0] = pts[i - 1], xs = x1 - (x1 - x0) * ease, xm = (xs + x1) / 2;
+        return `${d}H${f(xs)}C${f(xm)} ${f(y0)} ${f(xm)} ${f(y1)} ${f(x1)} ${f(y1)}`;
+    }, '');
+}
+
+/** Per series, the line path and the path of the area under it down to the plot bottom. `vis` is what `g` was built from. */
+export function seriesPaths(vis: PlotLine[], g: Geometry, variant: Variant) {
+    const look = STEP_LOOK[variant], f = (n: number) => n.toFixed(1);
+    return vis.map((l, i) => {
+        const d = look ? stepPath(l.t.map((t, j): Pt => [g.x(t), g.y(l.pct[j])]), look.ease) : g.paths[i];
+        return { d, area: `${d}L${f(g.x(l.t[l.t.length - 1]))} ${f(g.bottom)}L${f(g.x(l.t[0]))} ${f(g.bottom)}Z` };
+    });
+}
+
+/** The variants that style each series by itself (heat, hairline and report style the focused one). */
+export type SeriesVariant = 'layers' | 'steps' | 'bench';
+export const isSeriesVariant = (v: Variant): v is SeriesVariant => v === 'layers' || v === 'steps' || v === 'bench';
+
+/** Stroke of a series in plot px; `on` is the focused one, `ink` and `dim` the primary and tertiary text colours. */
+export const seriesStroke = (v: SeriesVariant, on: boolean, color: string, ink: string, dim: string) =>
+    v === 'bench' ? { color: on ? ink : dim, width: on ? 1.5 : 1.25, dash: on ? [] : [4, 3] } : { color, width: 1.25, dash: [] as number[] };
+
+/** What fills the area under a series: a fade (top and bottom opacity), a 6px dot grid or a 45° hatch. */
+export type Fill = { kind: 'fade'; color: string; top: number; bottom: number } | { kind: 'dots' | 'hatch'; color: string; alpha: number };
+export const seriesFill = (v: SeriesVariant, on: boolean, color: string, ink: string): Fill | undefined => {
+    switch (v) {
+        case 'layers': return { kind: 'fade', color, top: 0.18, bottom: 0.03 };
+        case 'steps': return { kind: 'dots', color, alpha: 0.5 };
+        case 'bench': return on ? { kind: 'hatch', color: ink, alpha: 0.2 } : undefined;
+    }
+};
+
 /** Round prices of line `base` (its first close), placed on the % scale `g` draws in: a tick about every 44px. */
 export function priceTicks(g: Geometry, base: number, H: number) {
     const slope = g.y(1) - g.y(0), at = (py: number) => base * (1 + (py - g.y(0)) / slope / 100);
@@ -134,7 +173,7 @@ export function bucket(k: Candle[], lo: number, n: number): Candle[] {
 }
 
 /** One candle in plot px. `wick` and `body` are [top, bottom] y. */
-export type Bar = { c: Candle; x: number; up: boolean; wick: [number, number]; body: [number, number] };
+type Bar = { c: Candle; x: number; up: boolean; wick: [number, number]; body: [number, number] };
 
 /**
  * Candles over the full plot between `from` and `to`, merged until a bar is about 4px wide; `dt` is the seconds one candle spans.
@@ -164,7 +203,7 @@ export function candleGeometry(line: PlotLine, from: number, to: number, W: numb
 }
 
 /** Index of the line that carries the wallet overlay (the series whose address is the wallet token). */
-export const walletLine = (m: Model) => Math.max(0, m.data.series.findIndex(s => s.address === m.spec.wallet?.token));
+const walletLine = (m: Model) => Math.max(0, m.data.series.findIndex(s => s.address === m.spec.wallet?.token));
 /** % value of `price` on a window line. */
 export const pctOf = (l: PlotLine, price: number) => (price / l.c[0] - 1) * 100;
 
@@ -181,8 +220,6 @@ export function lineRefs(m: Model, lines: PlotLine[]): number[] {
     return out.filter((v): v is number => v !== undefined);
 }
 const pillW = (text: string) => text.length * 6.6 + 34; // ponytail: estimated pill width, measure the DOM if labels clip
-
-export type Overlays = ReturnType<typeof overlays>;
 
 /**
  * Everything drawn on top of the lines: the shared/published anchor with its "since" badge, annotation pins
@@ -250,9 +287,6 @@ export function visibleRanges(m: Model): string[] {
 }
 /** Window start (unix seconds) for a toolbar range. */
 export const rangeFrom = (m: Model, key: string) => (key === 'ALL' || !RANGE_SPANS[key] ? m.t0 : Math.max(m.t0, m.t1 - RANGE_SPANS[key]));
-
-/** Time under a pointer at plot x `px` (unix seconds), or null outside the plot. */
-export const timeAt = (g: Geometry, from: number, to: number, px: number) => (px < g.l || px > g.r ? null : from + ((px - g.l) / (g.r - g.l)) * (to - from));
 
 /** Signed percent with exactly one decimal, even above 100% (the tooltip's "+12.4%"). */
 const pct1 = (p: number) => `${p < 0 ? '−' : '+'}${Math.abs(p).toFixed(1)}%`;
