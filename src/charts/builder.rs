@@ -228,6 +228,7 @@ mod tests {
             prompt: None,
             aside: None,
             aspect: Default::default(),
+            view: None,
         };
         let f = vec![Fetched {
             candles: candles(),
@@ -325,6 +326,7 @@ mod tests {
             prompt: None,
             aside: None,
             aspect: Default::default(),
+            view: None,
         };
         let cg = crate::testutil::mock_coingecko().await;
 

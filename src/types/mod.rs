@@ -16,7 +16,8 @@ pub enum Variant {
     Hairline,
     Report,
     Layers,
-    Steps,
+    #[serde(alias = "steps")]
+    Curve,
     Bench,
 }
 
@@ -28,7 +29,7 @@ impl Variant {
         Self::Hairline,
         Self::Report,
         Self::Layers,
-        Self::Steps,
+        Self::Curve,
         Self::Bench,
     ];
 
@@ -39,7 +40,7 @@ impl Variant {
             Self::Hairline => "hairline",
             Self::Report => "report",
             Self::Layers => "layers",
-            Self::Steps => "steps",
+            Self::Curve => "curve",
             Self::Bench => "bench",
         }
     }
@@ -127,6 +128,23 @@ pub enum ThemeMode {
     #[default]
     Dark,
     Light,
+    Ink,
+    Orange,
+}
+
+impl ThemeMode {
+    /// Every mode, for the LLM schema and prompt; the `theme_modes_are_all_listed` test checks it.
+    pub const ALL: [Self; 4] = [Self::Dark, Self::Light, Self::Ink, Self::Orange];
+
+    /// The wire name, identical to the serde one.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+            Self::Ink => "ink",
+            Self::Orange => "orange",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -208,6 +226,26 @@ pub struct ChartSpec {
     pub aside: Option<String>,
     #[serde(default)]
     pub aspect: Aspect,
+    /// What the builder showed: purely cosmetic, never read by data fetching or caching.
+    /// User-set, never produced by the LLM.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub view: Option<View>,
+}
+
+/// The visible time window (a zoom or range tab inside the loaded data) and the highlighted series.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct View {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub from: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub to: Option<DateTime<Utc>>,
+    /// Index into `series`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub focus: Option<u8>,
 }
 
 /// Candle width picked from the range span (ARCHITECTURE §4.2).
@@ -480,6 +518,8 @@ pub struct InternalChartResponse {
     pub spec: ChartSpec,
     pub anchor_price: Option<f64>,
     pub owner_plan: Plan,
+    /// The owner's Sign-in-with-Solana address; null for demo charts and email accounts.
+    pub owner_wallet: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -570,6 +610,7 @@ mod tests {
             decl::<SeriesTheme>(&cfg),
             decl::<Theme>(&cfg),
             decl::<ChartSpec>(&cfg),
+            decl::<View>(&cfg),
             decl::<Resolution>(&cfg),
             decl::<Candle>(&cfg),
             decl::<SeriesData>(&cfg),
@@ -621,6 +662,23 @@ mod tests {
         }
         assert_eq!(Variant::default(), Variant::Heat);
         assert!(serde_json::from_str::<Variant>("\"lime\"").is_err());
+        // Specs saved before the rename still load, as the new name.
+        assert_eq!(
+            serde_json::from_str::<Variant>("\"steps\"").expect("alias"),
+            Variant::Curve
+        );
+    }
+
+    #[test]
+    fn theme_modes_are_all_listed() {
+        assert_eq!(ThemeMode::ALL.len(), 4);
+        for (i, m) in ThemeMode::ALL.iter().enumerate() {
+            let json = serde_json::to_string(m).expect("serialize");
+            assert_eq!(json, format!("\"{}\"", m.name()));
+            assert_eq!(serde_json::from_str::<ThemeMode>(&json).expect("roundtrip"), *m);
+            assert!(!ThemeMode::ALL[..i].contains(m), "duplicate {}", m.name());
+        }
+        assert_eq!(ThemeMode::default(), ThemeMode::Dark);
     }
 
     #[test]

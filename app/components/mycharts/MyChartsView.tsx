@@ -7,7 +7,7 @@ import ShareSheet, { type Shared } from '@/components/builder/ShareSheet';
 import SiteHeader from '@/components/site/SiteHeader';
 import { Button } from '@/components/ui/core';
 import { SignInPopover } from '@/components/ui/overlays';
-import { ThumbnailCard, UsageMeter } from '@/components/ui/share';
+import { ThumbnailCard } from '@/components/ui/share';
 import { useAccount, useSignIn } from '@/lib/account';
 import { LOGIN_CONFIGURED } from '@/lib/auth';
 import { fmtPrice } from '@/lib/charts/model';
@@ -76,7 +76,6 @@ export default function MyChartsView() {
                 <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 24, flexWrap: 'wrap' }}>
                     <h1 style={{ margin: 0, font: '400 var(--display-2-size)/var(--display-2-lh) var(--font-sans)', letterSpacing: 'var(--display-2-track)' }}>My charts</h1>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 12, paddingBottom: 10 }}>
-                        {me && <UsageMeter used={me.usage.charts_today} limit={me.usage.limit} plan={me.plan === 'pro' ? 'Pro' : 'Free'} />}
                         <Button href="/" size="sm" icon={Plus}>New chart</Button>
                     </div>
                 </div>
@@ -112,7 +111,7 @@ export default function MyChartsView() {
                     </>
                 )}
             </main>
-            {reshare && <ShareSheet shared={reshare} price={0} busy={false} signedIn onCreate={() => {}} onClose={() => setReshare(null)} />}
+            {reshare && <ShareSheet shared={reshare} busy={false} userId={me?.id ?? (auth.status === 'in' ? auth.label : 'anon')} onClose={() => setReshare(null)} />}
         </div>
     );
 }

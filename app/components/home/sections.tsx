@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { Info, Lock, LockOpen, MoveHorizontal, Repeat2 } from 'lucide-react';
-import { LineChart, walk, type MiniSeries } from '@/components/ui/LineChart';
-import type { AssetPrice } from '@plotline/types';
+import type { AssetPrice, Candle, ChartData, ChartSpec, ThemeMode, Variant } from '@plotline/types';
+import { renderPlotlineSvg } from '@/lib/charts/plotline-svg';
+import { THEME_NAMES, VARIANT_NAMES } from '@/lib/spec-edit';
 import { DemoChart } from './DemoChart';
 import { clamp01, countUp, prefersReducedMotion, useDragMarquee, useScrollFrame } from './fx';
 import { CLASSES, badgeOf, cardsOf, formatChange, formatPrice, splitRows, sparklinePath } from './prices';
@@ -278,22 +279,45 @@ export function Platforms() {
     );
 }
 
-type Look = { name: string; pair: string; change: string; bg: string; ink: string; border: string; variant: 'heat' | 'hairline' | 'report'; big?: number; series: MiniSeries[] };
-const s = (seed: number, end: number, vol: number) => walk(seed, 60, end, vol);
-const LOOKS: Look[] = [
-    { name: 'Heat', pair: 'BONK vs WIF', change: '+227%', bg: '#FFFFFF', ink: '#27187E', border: 'rgba(39,24,126,.12)', variant: 'heat', series: [{ name: 'BONK', values: s(7, 227, 30), color: '#758BFD' }, { name: 'WIF', values: s(12, 38, 24), color: '#AEB8FE' }] },
-    { name: 'Hairline', pair: 'SOL', change: '+41.8%', bg: '#FFFFFF', ink: '#27187E', border: 'rgba(39,24,126,.12)', variant: 'hairline', series: [{ name: 'SOL', values: s(3, 42, 12), color: '#758BFD' }] },
-    { name: 'Periwinkle field', pair: 'JUP', change: '+64%', bg: '#AEB8FE', ink: '#27187E', border: 'transparent', variant: 'report', series: [{ name: 'JUP', values: s(19, 64, 18), color: '#27187E' }] },
-    { name: 'Editorial', pair: 'ETH / BTC', change: '−18.2%', bg: '#F1F2F6', ink: '#27187E', border: 'transparent', variant: 'hairline', big: 44, series: [{ name: 'ETH', values: s(23, -18, 6), color: '#27187E' }] },
-    { name: 'Night', pair: 'POPCAT', change: '+312%', bg: '#0E0E11', ink: '#F1F2F6', border: 'transparent', variant: 'heat', series: [{ name: 'POPCAT', values: s(29, 312, 40), color: '#AEB8FE' }] },
-    { name: 'Orange field', pair: 'WIF', change: '+38%', bg: '#FF8600', ink: '#27187E', border: 'transparent', variant: 'report', series: [{ name: 'WIF', values: s(31, 38, 16), color: '#27187E' }] },
-    { name: 'Lavender', pair: 'JTO vs PYTH', change: '+22%', bg: '#F5F2FF', ink: '#3C315B', border: 'transparent', variant: 'hairline', series: [{ name: 'JTO', values: s(37, 22, 10), color: '#AB9FF2' }, { name: 'PYTH', values: s(43, -6, 9), color: '#3C315B' }] },
-    { name: 'Report', pair: 'BONK vs WIF vs POPCAT', change: '3 tokens', bg: '#FFFFFF', ink: '#27187E', border: 'rgba(39,24,126,.12)', variant: 'report', big: 20, series: [{ name: 'BONK', values: s(7, 227, 30), color: '#758BFD' }, { name: 'WIF', values: s(12, 38, 24), color: '#AEB8FE' }, { name: 'POPCAT', values: s(53, 120, 30), color: '#FF8600' }] },
-    { name: 'Ink field', pair: 'JUP', change: '+64%', bg: '#18181C', ink: '#FF8600', border: 'transparent', variant: 'report', series: [{ name: 'JUP', values: s(19, 64, 18), color: '#FF8600' }] },
+/** Seeded random walk drifting to `end` percent: demo series for the gallery. */
+function walk(seed: number, n: number, end: number, vol: number): number[] {
+    let s = seed;
+    const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    let v = 0;
+    const raw = [0];
+    for (let i = 1; i < n; i++) { v += (r() - 0.5) * vol; raw.push(v); }
+    return raw.map((x, i) => 100 + x - (raw[n - 1] * i) / (n - 1) + end * Math.pow(i / (n - 1), 1.4));
+}
+
+type Walk = { label: string; seed: number; end: number; vol: number };
+/** The real options: the six styles in the light theme, then three more themes, each on another style. The tile label is the option's own name. */
+const LOOKS: { label: string; title: string; variant: Variant; mode: ThemeMode; series: Walk[] }[] = [
+    { label: VARIANT_NAMES.heat, title: 'BONK vs WIF', variant: 'heat', mode: 'light', series: [{ label: 'BONK', seed: 7, end: 227, vol: 30 }, { label: 'WIF', seed: 12, end: 38, vol: 24 }] },
+    { label: VARIANT_NAMES.hairline, title: 'SOL', variant: 'hairline', mode: 'light', series: [{ label: 'SOL', seed: 3, end: 42, vol: 12 }] },
+    { label: VARIANT_NAMES.report, title: 'JUP', variant: 'report', mode: 'light', series: [{ label: 'JUP', seed: 19, end: 64, vol: 18 }] },
+    { label: VARIANT_NAMES.layers, title: 'SOL, ETH and BTC', variant: 'layers', mode: 'light', series: [{ label: 'SOL', seed: 3, end: 60, vol: 14 }, { label: 'ETH', seed: 23, end: 24, vol: 8 }, { label: 'BTC', seed: 41, end: 8, vol: 5 }] },
+    { label: VARIANT_NAMES.curve, title: 'BONK vs WIF', variant: 'curve', mode: 'light', series: [{ label: 'BONK', seed: 7, end: 120, vol: 30 }, { label: 'WIF', seed: 12, end: -20, vol: 24 }] },
+    { label: VARIANT_NAMES.bench, title: 'JTO vs PYTH', variant: 'bench', mode: 'light', series: [{ label: 'JTO', seed: 37, end: 32, vol: 12 }, { label: 'PYTH', seed: 43, end: -6, vol: 9 }] },
+    { label: THEME_NAMES.dark, title: 'POPCAT', variant: 'layers', mode: 'dark', series: [{ label: 'POPCAT', seed: 29, end: 140, vol: 40 }, { label: 'MEW', seed: 53, end: 40, vol: 30 }] },
+    { label: THEME_NAMES.ink, title: 'JUP', variant: 'report', mode: 'ink', series: [{ label: 'JUP', seed: 19, end: 64, vol: 18 }] },
+    { label: THEME_NAMES.orange, title: 'WIF', variant: 'curve', mode: 'orange', series: [{ label: 'WIF', seed: 31, end: 38, vol: 16 }] },
 ];
+
+const T0 = Date.UTC(2026, 8, 1) / 1000, DAY = 86400;
+/** A tile's chart: the real SVG renderer on a spec and data made from the seeded walks (no API call; `id` keeps each tile's gradients and patterns its own). */
+function lookChart(l: (typeof LOOKS)[number], i: number) {
+    const series = l.series.map(w => ({ label: w.label, candles: walk(w.seed, 90, w.end, w.vol).map((v, j): Candle => [T0 + j * DAY, v, v, v, v, 1]) }));
+    const data: ChartData = { resolution: 'day', series, events: [], stats: { last: 0, change_pct: 0, since_anchor_pct: null, volume_24h: 0 }, generated_at: T0 + 90 * DAY };
+    const spec: ChartSpec = {
+        v: 1, variant: l.variant, title: l.title, aspect: '4:3', annotations: [], theme: { mode: l.mode, accent: '#758BFD' },
+        series: l.series.map(w => ({ kind: 'coin', id: w.label.toLowerCase(), label: w.label })), range: { from: new Date(T0 * 1000).toISOString(), to: null },
+    };
+    return renderPlotlineSvg(spec, data, { W: 600, k: 1, id: `look-${i}` });
+}
 
 /** Sticky strip of chart looks: vertical scroll drives it sideways, and the section stays pinned for exactly that distance. */
 export function Gallery() {
+    const charts = useMemo(() => LOOKS.map(lookChart), []);
     const wrap = useRef<HTMLDivElement>(null);
     const strip = useRef<HTMLDivElement>(null);
     const bar = useRef<HTMLSpanElement>(null);
@@ -314,15 +338,11 @@ export function Gallery() {
                     aside={<div className="h3-mono h3-hint"><span>Scroll</span><span className="h3-bar"><span ref={bar} /></span></div>} />
                 <div data-reveal="" data-enter="fade">
                     <div ref={strip} className="h3-strip">
-                        {LOOKS.map(g => (
-                            <div key={g.name} className="h3-look" style={{ background: g.bg, color: g.ink, borderColor: g.border }}>
-                                <div className="h3-look-head">
-                                    <span style={{ font: '500 14px/20px var(--font-sans)' }}>{g.pair}</span>
-                                    <CountUp text={g.change} className="h3-look-big" style={g.big ? { fontSize: g.big } : undefined} />
-                                </div>
-                                <div style={{ flex: 1, display: 'flex', alignItems: 'center' }}><LineChart series={g.series} variant={g.variant} width={292} height={150} /></div>
-                                <span className="h3-mono" style={{ color: 'inherit', opacity: 0.8 }}>{g.name}</span>
-                            </div>
+                        {charts.map((chart, i) => (
+                            <figure key={LOOKS[i].label} className="h3-look">
+                                <div className="h3-look-card">{chart}</div>
+                                <figcaption className="h3-mono">{LOOKS[i].label}</figcaption>
+                            </figure>
                         ))}
                     </div>
                 </div>

@@ -1,26 +1,34 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlignLeft, Calendar, ChartColumn, MapPin, MessageSquare, Palette, Plus, Wallet } from 'lucide-react';
-import type { AnchorKind, ChartSpec, LineStyle, SeriesSpec, SeriesTheme, TokenResult, Variant } from '@plotline/types';
+import type { AnchorKind, Aspect, ChartData, ChartSpec, LineStyle, SeriesSpec, SeriesTheme, ThemeMode, TokenResult, Variant } from '@plotline/types';
 import { Button, Chip, TextField, TokenLogo } from '@/components/ui/core';
 import { AccentPicker, DateRangePicker, SegmentedControl, Toggle } from '@/components/ui/forms';
 import { Popover, TokenSearch, useDismiss, type TokenOption } from '@/components/ui/overlays';
 import { ASPECTS } from '@/lib/charts/layout';
 import { fmtDay } from '@/lib/charts/model';
 import { resolveSeriesStyles } from '@/lib/charts/plotline';
+import { renderPlotlineSvg, themeColors } from '@/lib/charts/plotline-svg';
+import { connectedAddress } from '@/lib/auth';
 import { ApiFailure, isAbort, searchTokens } from '@/lib/client-api';
 import {
-    BASE58, MAX_SERIES, PRESET_DAYS, daysAgo, fitRange, midpoint, presetOf, rangeLabel, sameSeries, describeToken, seriesFrom, seriesKey, setCandles, without,
+    BASE58, MAX_SERIES, PRESET_DAYS, THEME_NAMES, VARIANT_NAMES, daysAgo, fitRange, midpoint, presetOf, rangeLabel, sameSeries, describeToken, seriesFrom, seriesKey, setCandles, without,
 } from '@/lib/spec-edit';
 
 export type Edit = (fn: (s: ChartSpec) => ChartSpec) => void;
 /** `notes` and `rangeTop` open outside the chip row (the annotations drawer, the range control on the chart card). */
 export type OpenKey = 'style' | 'range' | 'rangeTop' | 'anchor' | 'notes' | 'wallet' | 'theme' | 'add' | `swap:${number}` | null;
 
-// `satisfies` fails to compile when a variant is added to the generated type and not named here
-const VARIANT_NAMES = { heat: 'Heat', hairline: 'Hairline', report: 'Report', layers: 'Layers', steps: 'Steps', bench: 'Bench' } satisfies Record<Variant, string>;
-const VARIANT_OPTIONS = (Object.keys(VARIANT_NAMES) as Variant[]).map(value => ({ value, label: VARIANT_NAMES[value] }));
+const VARIANTS = Object.keys(VARIANT_NAMES) as Variant[];
+const THEME_OPTIONS = (Object.keys(THEME_NAMES) as ThemeMode[]).map(value => ({ value, label: THEME_NAMES[value] }));
+/** The theme as a swatch: its background and its ink side by side. */
+const themeDot = (mode: ThemeMode) => `linear-gradient(135deg, ${themeColors(mode).bg} 50%, ${themeColors(mode).text} 50%)`;
+/** Popover width that never outgrows a phone: `n` px, or the viewport less 16px a side. */
+const popW = (n: number) => `min(${n}px, calc(100vw - 32px))`;
+// Proportion glyphs for the aspect control, in px
+const GLYPH: Record<Aspect, [number, number]> = { '16:9': [16, 9], '4:3': [16, 12], '1:1': [12, 12] };
+const ASPECT_OPTIONS = ASPECTS.map(value => ({ value, label: <span className="bld-aspect"><i style={{ width: GLYPH[value][0], height: GLYPH[value][1] }} />{value}</span> }));
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
 /** The id of the note input the chart draws under its title. */
@@ -61,11 +69,31 @@ function TokenMenu({ selected, onPick }: { selected: SeriesSpec[]; onPick: (s: S
     return <TokenSearch query={q} onQuery={setQ} tokens={tokens} selected={selected.map(seriesKey)} max={MAX_SERIES} status={status} onSelect={t => onPick((t as (typeof tokens)[number]).s)} />;
 }
 
+/** The style popover: each style as a small preview of the user's own chart (the SVG renderer, scaled down by its viewBox), then the aspect. */
+function StyleMenu({ spec, data, edit, onClose }: { spec: ChartSpec; data?: ChartData; edit: Edit; onClose: () => void }) {
+    // Rendered once per spec or data change, so typing elsewhere in the builder does not redraw six charts
+    const thumbs = useMemo(() => (data ? VARIANTS.map(variant => renderPlotlineSvg({ ...spec, variant }, data, { W: 960, k: 1, id: `thumb-${variant}` })) : []), [spec, data]);
+    return (
+        <Popover width={popW(600)} title="Style" onClose={onClose} padding={16} style={{ maxHeight: 'calc(100dvh - 120px)', overflowY: 'auto' }}>
+            <div role="radiogroup" aria-label="Style" className="bld-styles">
+                {VARIANTS.map((variant, i) => (
+                    <button key={variant} type="button" role="radio" aria-checked={variant === spec.variant} className="bld-style" onClick={() => edit(s => ({ ...s, variant }))}>
+                        {thumbs[i] && <span className="bld-thumb" aria-hidden>{thumbs[i]}</span>}
+                        {VARIANT_NAMES[variant]}
+                    </button>
+                ))}
+            </div>
+            <SegmentedControl fullWidth value={spec.aspect} options={ASPECT_OPTIONS} onChange={aspect => edit(s => ({ ...s, aspect }))} />
+        </Popover>
+    );
+}
+
 function WalletMenu({ spec, edit }: { spec: ChartSpec; edit: Edit }) {
     const [addr, setAddr] = useState(spec.wallet?.address ?? '');
     useEffect(() => setAddr(spec.wallet?.address ?? ''), [spec.wallet?.address]);
     const onchain = spec.series.flatMap(x => (x.kind === 'onchain' ? [x] : []));
     const token = spec.wallet?.token ?? onchain[0]?.address;
+    const [walletError, setWalletError] = useState<string>();
     const ok = BASE58.test(addr.trim());
     // Empty removes the overlay; a valid address applies it; anything in between stays local until it is valid
     const commit = (value: string, tok: string | undefined) => {
@@ -74,14 +102,15 @@ function WalletMenu({ spec, edit }: { spec: ChartSpec; edit: Edit }) {
         else if (BASE58.test(a) && tok) edit(s => ({ ...s, wallet: { address: a, token: tok } }));
     };
     return (
-        <Popover width={340} title="Wallet trades" padding={16} label="Wallet trades">
+        <Popover width={popW(340)} title="Wallet trades" padding={16} label="Wallet trades">
             {onchain.length === 0
                 ? <p style={{ margin: 0, font: '400 14px/20px var(--font-sans)', color: 'var(--text-secondary)' }}>Needs a Solana token. CEX coins have no wallet trades.</p>
                 : (
                     <>
                         <TextField mono size="sm" icon={Wallet} placeholder="Solana wallet address" spellCheck={false} value={addr} aria-label="Wallet address"
-                            error={addr.trim() && !ok ? 'A Solana address is 32 to 44 characters. Not applied yet.' : undefined}
-                            onChange={e => { setAddr(e.target.value); commit(e.target.value, token); }} />
+                            error={walletError ?? (addr.trim() && !ok ? 'A Solana address is 32 to 44 characters. Not applied yet.' : undefined)}
+                            onChange={e => { setWalletError(undefined); setAddr(e.target.value); commit(e.target.value, token); }} />
+                        <Button variant="secondary" size="sm" icon={Wallet} onClick={() => connectedAddress().then(a => { setWalletError(undefined); setAddr(a); commit(a, token); }, e => setWalletError(e instanceof Error ? e.message : 'Could not connect the wallet.'))}>Use my wallet</Button>
                         <label className="ui-field">
                             <span className="ui-field-label">Token</span>
                             <SegmentedControl fullWidth value={token ?? ''} onChange={v => commit(addr, v)} options={onchain.map(x => ({ value: x.address, label: x.label }))} />
@@ -96,7 +125,7 @@ function WalletMenu({ spec, edit }: { spec: ChartSpec; edit: Edit }) {
 /** Range popover: presets, Live, and custom dates. Shared by the range chip and the control on the chart card. */
 export function RangeMenu({ spec, edit, onClose }: { spec: ChartSpec; edit: Edit; onClose: () => void }) {
     return (
-        <Popover width={340} title="Range" onClose={onClose} padding={16}>
+        <Popover width={popW(340)} title="Range" onClose={onClose} padding={16}>
             <DateRangePicker preset={presetOf(spec.range)} from={spec.range.from.slice(0, 10)} to={spec.range.to?.slice(0, 10) ?? null}
                 onPreset={p => edit(s => ({ ...s, range: fitRange(p === 'Live' ? { ...s.range, to: null } : { from: daysAgo(PRESET_DAYS[p]), to: null }, 'to') }))}
                 onRange={(f, t) => edit(s => ({ ...s, range: fitRange({ from: `${f}T00:00:00Z`, to: `${t}T00:00:00Z` }, 'to') }))} />
@@ -106,8 +135,10 @@ export function RangeMenu({ spec, edit, onClose }: { spec: ChartSpec; edit: Edit
 }
 
 /** The spec as a row of chips. Each opens its popover; every change goes through `edit` (which re-previews). */
-export default function SpecChips({ spec, edit, open, setOpen, maxNote, onMaxNote, stats }: {
+export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, onMaxNote, stats }: {
     spec: ChartSpec;
+    /** The chart's data, for the style previews. */
+    data?: ChartData;
     edit: Edit;
     open: OpenKey;
     setOpen: (k: OpenKey) => void;
@@ -121,9 +152,9 @@ export default function SpecChips({ spec, edit, open, setOpen, maxNote, onMaxNot
     const noteFocused = useFocusWithin(NOTE_INPUT);
     const toggle = (k: Exclude<OpenKey, null>) => setOpen(open === k ? null : k);
     const pop = (k: OpenKey, node: ReactNode, align: 'left' | 'right' = 'left') => open === k && (
-        <div style={{ position: 'absolute', bottom: 40, [align]: 0, zIndex: 20 }}>{node}</div>
+        <div className="bld-pop" data-align={align}>{node}</div>
     );
-    const wrap = (chip: ReactNode, k: OpenKey, node: ReactNode, align?: 'left' | 'right', className?: string) => <div key={k} className={className} style={{ position: 'relative' }}>{chip}{pop(k, node, align)}</div>;
+    const wrap = (chip: ReactNode, k: OpenKey, node: ReactNode, align?: 'left' | 'right', className?: string) => <div key={k} className={className ? `bld-chip ${className}` : 'bld-chip'}>{chip}{pop(k, node, align)}</div>;
 
     const setSeries = (series: SeriesSpec[]) => edit(s => {
         const next: ChartSpec = {
@@ -144,7 +175,6 @@ export default function SpecChips({ spec, edit, open, setOpen, maxNote, onMaxNot
         onMaxNote(false);
     };
 
-    const dark = spec.theme.mode === 'dark';
     const styles = resolveSeriesStyles(spec.theme, spec.series.length);
     const editSeriesTheme = (i: number, patch: Partial<SeriesTheme>) => edit(s => {
         const nextSeries = Array.from({ length: s.series.length }, (_, j) => ({ ...(s.theme.series?.[j] ?? {}) }));
@@ -162,16 +192,11 @@ export default function SpecChips({ spec, edit, open, setOpen, maxNote, onMaxNot
     const anchorWord = (k: AnchorKind) => (k === 'called' ? 'Shared' : 'Published');
 
     return (
-        <div ref={ref} style={{ display: 'flex', gap: 8, justifyContent: 'center', alignItems: 'flex-start', flexWrap: 'wrap' }}>
-            {wrap(<Chip icon={Palette} label={`${VARIANT_NAMES[spec.variant]} · ${spec.aspect}`} caret active={open === 'style'} onClick={() => toggle('style')} />, 'style', (
-                <Popover width={320} title="Style" onClose={() => setOpen(null)} padding={16}>
-                    <SegmentedControl fullWidth value={spec.variant} options={VARIANT_OPTIONS} onChange={variant => edit(s => ({ ...s, variant }))} />
-                    <SegmentedControl fullWidth value={spec.aspect} options={ASPECTS} onChange={aspect => edit(s => ({ ...s, aspect }))} />
-                </Popover>
-            ))}
+        <div ref={ref} className="bld-chips">
+            {wrap(<Chip icon={Palette} label={`${VARIANT_NAMES[spec.variant]} · ${spec.aspect}`} caret active={open === 'style'} onClick={() => toggle('style')} />, 'style', <StyleMenu spec={spec} data={data} edit={edit} onClose={() => setOpen(null)} />)}
 
             {spec.series.map((s, i) => wrap(
-                <Chip logo={<TokenLogo symbol={s.label} size={24} />} label={s.label} active={open === `swap:${i}`} onClick={() => toggle(`swap:${i}`)}
+                <Chip logo={<TokenLogo symbol={s.label} src={data?.series[i]?.image} size={24} />} label={s.label} active={open === `swap:${i}`} onClick={() => toggle(`swap:${i}`)}
                     onRemove={spec.series.length > 1 ? () => setSeries(spec.series.filter((_, j) => j !== i)) : undefined} />,
                 `swap:${i}`, <TokenMenu selected={spec.series} onPick={pick} />,
             ))}
@@ -193,7 +218,7 @@ export default function SpecChips({ spec, edit, open, setOpen, maxNote, onMaxNot
             {stats && <Chip icon={ChartColumn} label="Stats" active={stats.on} onClick={stats.onToggle} title="Show stats under the chart" />}
 
             {wrap(<Chip icon={MapPin} label={anchor ? `${anchorWord(anchor.kind)} · ${fmtDay(Date.parse(anchor.at) / 1000)}` : '+'} caret={!!anchor} active={open === 'anchor'} onClick={() => toggle('anchor')} />, 'anchor', (
-                <Popover width={320} title="Anchor" onClose={() => setOpen(null)} padding={16}>
+                <Popover width={popW(320)} title="Anchor" onClose={() => setOpen(null)} padding={16}>
                     <SegmentedControl<AnchorKind | 'none'> fullWidth value={anchor?.kind ?? 'none'} options={[{ value: 'none', label: 'None' }, { value: 'called', label: 'Shared' }, { value: 'published', label: 'Published' }]}
                         onChange={k => edit(s => (k === 'none' ? without(s, 'anchor') : { ...s, anchor: { kind: k, at: s.anchor?.at ?? midpoint(s.range) } }))} />
                     {anchor && <TextField size="sm" type="datetime-local" aria-label="Anchor time (UTC)" mono value={anchor.at.slice(0, 16)} onChange={e => e.target.value && edit(s => (s.anchor ? { ...s, anchor: { ...s.anchor, at: `${e.target.value}:00Z` } } : s))} />}
@@ -205,9 +230,9 @@ export default function SpecChips({ spec, edit, open, setOpen, maxNote, onMaxNot
 
             {wrap(<Chip icon={Wallet} label={spec.wallet ? short(spec.wallet.address) : '+'} active={!!spec.wallet || open === 'wallet'} onClick={() => toggle('wallet')} onRemove={spec.wallet ? () => edit(s => without(s, 'wallet')) : undefined} />, 'wallet', <WalletMenu spec={spec} edit={edit} />, 'right')}
 
-            {wrap(<Chip dot={styles[0]?.color ?? spec.theme.accent} label={dark ? 'Dark' : 'Light'} caret active={open === 'theme'} onClick={() => toggle('theme')} />, 'theme', (
-                <Popover width={320} title="Theme" onClose={() => setOpen(null)} padding={16}>
-                    <SegmentedControl fullWidth value={spec.theme.mode} options={[{ value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }]} onChange={mode => edit(s => ({ ...s, theme: { ...s.theme, mode } }))} />
+            {wrap(<Chip dot={themeDot(spec.theme.mode)} label={THEME_NAMES[spec.theme.mode]} caret active={open === 'theme'} onClick={() => toggle('theme')} />, 'theme', (
+                <Popover width={popW(320)} title="Theme" onClose={() => setOpen(null)} padding={16}>
+                    <SegmentedControl fullWidth value={spec.theme.mode} options={THEME_OPTIONS} onChange={mode => edit(s => ({ ...s, theme: { ...s.theme, mode } }))} />
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, font: '500 13px/18px var(--font-sans)' }}>
                         Candles
                         <Toggle label="Candles" checked={spec.theme.kind === 'candles'} disabled={spec.series.length > 1} onChange={on => edit(s => setCandles(s, on))} />

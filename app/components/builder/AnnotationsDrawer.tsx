@@ -76,7 +76,7 @@ export default function AnnotationsDrawer({ open, spec, data, edit, onClose, vie
         // The drawer slides out from behind the card's right edge: the clip box is the card, so nothing shows outside it
         <div style={{ position: 'absolute', inset: 0, overflow: 'hidden', borderRadius: 16, pointerEvents: 'none', zIndex: 5 }}>
             <aside role="complementary" aria-label="Annotations" inert={!open} style={{
-                position: 'absolute', top: 56, right: 8, bottom: 8, width: 360, boxSizing: 'border-box',
+                position: 'absolute', top: 56, right: 8, bottom: 8, width: 'min(360px, calc(100% - 16px))', boxSizing: 'border-box',
                 background: 'var(--surface-1)', border: '1px solid var(--border-hairline)', borderRadius: 16, padding: 16, display: 'flex', flexDirection: 'column', gap: 14,
                 transform: open ? 'none' : 'translateX(calc(100% + 16px))', pointerEvents: open ? 'auto' : 'none',
                 transition: 'transform 280ms var(--ease-enter)',

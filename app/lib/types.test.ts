@@ -2,7 +2,7 @@ import { expectTypeOf, test } from 'vitest';
 import type { Aspect, ChartSpec, Variant } from '@plotline/types';
 
 test('the six variants and nothing from the old styles', () => {
-    expectTypeOf<Variant>().toEqualTypeOf<'heat' | 'hairline' | 'report' | 'layers' | 'steps' | 'bench'>();
+    expectTypeOf<Variant>().toEqualTypeOf<'heat' | 'hairline' | 'report' | 'layers' | 'curve' | 'bench'>();
     expectTypeOf<'paper' | 'candle' | 'split'>().not.toExtend<Variant>();
     expectTypeOf<ChartSpec['variant']>().toEqualTypeOf<Variant>();
 });

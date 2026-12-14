@@ -58,6 +58,8 @@ type Opts = {
     draw: (f: Frame) => boolean;
     /** A click on the plot (not a drag) reports the time under the pointer and where it landed. */
     onClick?: (t: number, x: number, y: number) => void;
+    /** The window to start in (and return to when the data changes), as candle offsets from `m.t0`; the whole data window when absent. */
+    start?: { from: number; to: number };
 };
 
 export function useCanvasView(o: Opts) {
@@ -93,8 +95,10 @@ export function useCanvasView(o: Opts) {
         return x < x0 || x > x1 ? 'y' : y > latest.current.plotY(size.current.h, size.current.w)[2] ? 'x' : null;
     };
     useEffect(() => {
-        center.current = { x: n / 2, v: 0, to: n / 2 };
-        span.current = { x: n, v: 0, to: n };
+        const { from, to } = latest.current.start ?? { from: 0, to: n };
+        const lo = Math.max(0, Math.min(from, n - MIN_POINTS)), hi = Math.min(n, Math.max(to, lo + MIN_POINTS));
+        center.current = { x: (lo + hi) / 2, v: 0, to: (lo + hi) / 2 };
+        span.current = { x: hi - lo, v: 0, to: hi - lo };
         ym.current = { s: 1, d: 0, ts: 1, td: 0 };
         setZoomed(false);
     }, [m, n]);
@@ -253,6 +257,11 @@ export function useCanvasView(o: Opts) {
     return {
         plotRef, canvasRef, bind, zoomed,
         kick: () => kickRef.current(),
+        /** The window the view is settling on, unix seconds. */
+        window: () => {
+            const { m: M } = latest.current, a = M.t0 + (center.current.to - span.current.to / 2) * M.dt;
+            return { a, b: a + span.current.to * M.dt };
+        },
         /** Ease the view to fill the data window that starts `u` candles after `m.t0`. */
         fit: (u: number) => {
             setZoomed(false);

@@ -50,15 +50,27 @@ export async function signInWithProvider(provider: 'x' | 'google') {
     if (error) throw error;
 }
 
-type SolanaProvider = { isPhantom?: boolean } & Record<string, unknown>;
+type SolanaProvider = { isPhantom?: boolean; connect?: () => Promise<{ publicKey: { toString(): string } }> } & Record<string, unknown>;
 declare global {
     interface Window { solana?: SolanaProvider; phantom?: { solana?: SolanaProvider }; backpack?: { solana?: SolanaProvider } }
 }
 
-/** Sign in with Solana through an injected wallet (Phantom or Backpack, else `window.solana`). No redirect: the session arrives via onAuthStateChange. */
-export async function signInWithSolana() {
+const injectedWallet = () => {
     const wallet = window.phantom?.solana ?? window.backpack?.solana ?? window.solana;
     if (!wallet) throw new Error('No Solana wallet found. Install Phantom or Backpack and reload.');
+    return wallet;
+};
+
+/** The injected wallet's address (Phantom or Backpack, else `window.solana`), asking it to connect if needed. No login. */
+export async function connectedAddress() {
+    const connect = injectedWallet().connect;
+    if (!connect) throw new Error('This wallet cannot be connected from the page.');
+    return (await connect()).publicKey.toString();
+}
+
+/** Sign in with Solana through an injected wallet. No redirect: the session arrives via onAuthStateChange. */
+export async function signInWithSolana() {
+    const wallet = injectedWallet();
     const { error } = await need().auth.signInWithWeb3({
         chain: 'solana',
         statement: 'Sign in to plotline', // Phantom requires a statement, and it must be a single line

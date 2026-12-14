@@ -12,9 +12,9 @@ export default async function EmbedPage({ params }: PageProps<"/e/[id]">) {
   const [chart, data] = await Promise.all([getChartOnce(id), getChartDataOnce(id)]);
   return (
     <>
-      {/* The chart is transparent and the page too, so it sits on whatever background the host has */}
+      {/* The page is transparent, so the card sits on whatever background the host has; the card itself is the one the builder shows */}
       <style>{"html,body{background:transparent!important}"}</style>
-      <MultiLayerCanvas transparent showToolbar={false} showReadouts={false} spec={chart.spec} data={data} wordmark={chart.owner_plan === "free"} />
+      <MultiLayerCanvas creditTarget="_top" spec={chart.spec} data={data} wordmark={chart.owner_plan === "free"} />
     </>
   );
 }

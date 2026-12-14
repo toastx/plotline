@@ -94,6 +94,11 @@ fn schema() -> Value {
         .map(|v| json!(v.name()))
         .chain([Value::Null])
         .collect();
+    let themes: Vec<Value> = ThemeMode::ALL
+        .iter()
+        .map(|m| json!(m.name()))
+        .chain([Value::Null])
+        .collect();
     let nullable = |t: &str| json!({ "type": [t, "null"] });
     json!({
         "type": "object",
@@ -126,7 +131,7 @@ fn schema() -> Value {
                 }
             },
             "variant": { "type": ["string", "null"], "enum": variants },
-            "theme": { "type": ["string", "null"], "enum": ["dark", "light", null] },
+            "theme": { "type": ["string", "null"], "enum": themes },
             "title": { "type": "string" }
         }
     })
@@ -134,6 +139,7 @@ fn schema() -> Value {
 
 fn system_prompt(today: NaiveDate) -> String {
     let variants = Variant::ALL.map(Variant::name).join(", ");
+    let themes = ThemeMode::ALL.map(ThemeMode::name).join(", ");
     format!(
         "You turn a sentence about crypto token prices into a chart request. Today is {today} (UTC). \
          tokens: 1 to 3 names, tickers or Solana mint addresses exactly as the user wrote them, never invent addresses. \
@@ -141,7 +147,7 @@ fn system_prompt(today: NaiveDate) -> String {
          anchor: only when the user says they called or published at a moment (kind called or published), else null. \
          annotations: events the user asks to mark, with a short label of at most 12 characters. \
          variant: one of {variants}, only if the user names a style, else null. \
-         theme: dark or light only if stated, else null. title: a short chart title."
+         theme: one of {themes}, only if the user asks for one, else null. title: a short chart title."
     )
 }
 
@@ -226,6 +232,9 @@ mod tests {
         let props = schema["properties"].as_object().expect("properties");
         assert_eq!(schema["required"].as_array().expect("required").len(), props.len());
         assert!(!props.contains_key("kind"));
+        let themes = schema["properties"]["theme"]["enum"].as_array().expect("enum");
+        assert_eq!(themes.len(), ThemeMode::ALL.len() + 1, "all modes plus null");
+        assert!(prompt.contains("theme: one of dark, light, ink, orange,"));
     }
 
     #[test]

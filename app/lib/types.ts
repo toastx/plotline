@@ -3,7 +3,7 @@
 /**
  * Visual style only; every variant supports every feature.
  */
-export type Variant = "heat" | "hairline" | "report" | "layers" | "steps" | "bench";
+export type Variant = "heat" | "hairline" | "report" | "layers" | "curve" | "bench";
 
 /**
  * How the series is drawn. `pct` (default) is % change from the start; `area` and `candles` need one series.
@@ -39,7 +39,7 @@ export type Annotation = { at: string, label: string, short?: string, };
  */
 export type WalletSpec = { address: string, token: string, };
 
-export type ThemeMode = "dark" | "light";
+export type ThemeMode = "dark" | "light" | "ink" | "orange";
 
 export type LineStyle = "solid" | "dotted";
 
@@ -54,7 +54,21 @@ export type ChartSpec = { v: number, variant: Variant, title: string, series: Ar
 /**
  * Free side text shown next to the plot. User-set, never produced by the LLM.
  */
-aside?: string, aspect: Aspect, };
+aside?: string, aspect: Aspect, 
+/**
+ * What the builder showed: purely cosmetic, never read by data fetching or caching.
+ * User-set, never produced by the LLM.
+ */
+view?: View, };
+
+/**
+ * The visible time window (a zoom or range tab inside the loaded data) and the highlighted series.
+ */
+export type View = { from?: string, to?: string, 
+/**
+ * Index into `series`.
+ */
+focus?: number, };
 
 /**
  * Candle width picked from the range span (ARCHITECTURE §4.2).
@@ -176,7 +190,11 @@ export type TokenResult = { label: string, name: string, kind: TokenKind, networ
 
 export type TokenSearchResponse = { results: Array<TokenResult>, };
 
-export type InternalChartResponse = { id: string, spec: ChartSpec, anchor_price: number | null, owner_plan: Plan, created_at: string, };
+export type InternalChartResponse = { id: string, spec: ChartSpec, anchor_price: number | null, owner_plan: Plan, 
+/**
+ * The owner's Sign-in-with-Solana address; null for demo charts and email accounts.
+ */
+owner_wallet: string | null, created_at: string, };
 
 export type AssetClass = "crypto" | "stock" | "etf" | "forex" | "commodity";
 

@@ -1,26 +1,26 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Clock, Info, Link as LinkIcon, Plus } from 'lucide-react';
-import type { ChartData, ChartSpec, PreviewResponse, SeriesSpec } from '@plotline/types';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Info, Link as LinkIcon, PanelLeft, Plus } from 'lucide-react';
+import type { ChartData, ChartSpec, PreviewResponse, SeriesSpec, View } from '@plotline/types';
 import MultiLayerCanvas from '@/components/dashboard/MultiLayerCanvas';
 import SiteHeader from '@/components/site/SiteHeader';
 import { Button, Chip, TokenLogo } from '@/components/ui/core';
 import { PromptInput } from '@/components/ui/forms';
-import { SignInPopover, useDismiss } from '@/components/ui/overlays';
 import { CountdownRing } from '@/components/ui/share';
-import { useAccount, useSignIn } from '@/lib/account';
-import { LOGIN_CONFIGURED } from '@/lib/auth';
+import { useAccount } from '@/lib/account';
 import { ApiFailure, createChart, isAbort, previewChart } from '@/lib/client-api';
 import { limitTokens, replaceName, tokensIn } from '@/lib/prompt-fix';
 import { MAX_SERIES, dataKey, describeToken, fitRange, iso, noteIndices, requestSpec, seriesFrom, setAside } from '@/lib/spec-edit';
 import { ChartSkeleton, StageError, StageNote, UnavailableNotice } from './ChartStage';
 import ShareSheet, { type Shared } from './ShareSheet';
-import { BUILDER_W } from '@/lib/charts/layout';
+import { RATIO } from '@/lib/charts/layout';
 import AnnotationsDrawer, { type NoteView } from './AnnotationsDrawer';
 import RangeControl from './RangeControl';
 import SpecChips, { type Edit, type OpenKey } from './SpecChips';
-import StatsStrip from './StatsStrip';
+import StatPanes from './StatPanes';
+import StatsStrip, { MAX_PANES, type HoverMode } from './StatsStrip';
+import type { StatKey, Tile } from './stats';
 import { useStats } from './useStats';
 
 const DEBOUNCE_MS = 500;
@@ -42,8 +42,6 @@ const TITLES: Record<string, string> = {
 type Fix = { from: string; at: number; options: { label: string; name: string; detail: string; series: SeriesSpec }[]; chosen: number };
 
 const toFailure = (e: unknown) => (e instanceof ApiFailure ? e : new ApiFailure(0, 'unknown', e instanceof Error ? e.message : String(e)));
-const secsToUtcMidnight = () => { const now = new Date(); return (Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1) - now.getTime()) / 1000; };
-const hoursMinutes = (secs: number) => { const m = Math.max(1, Math.ceil(secs / 60)); return `${Math.floor(m / 60)}h ${m % 60}m`; };
 const sinceDay = (days: number) => { const d = new Date(Date.now() - days * 864e5); return d.toLocaleString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }); };
 // The keyword fallback in the API needs a $ for a single lowercase token, so the starters are written in a form it parses
 const STARTER = '$SOL last 90 days';
@@ -86,18 +84,17 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
     const [waitUntil, setWaitUntil] = useState(0);
     const [wait, setWait] = useState(0);
     const [waitTotal, setWaitTotal] = useState(1);   // seconds the API asked us to wait (rate_limited)
-    const [dailyUntil, setDailyUntil] = useState(0); // when the daily chart quota frees up, from the API (quota_exceeded)
     const [down, setDown] = useState<{ attempt: number; at: number } | null>(null);
     const [retryIn, setRetryIn] = useState(0);
-    const [daily, setDaily] = useState(false);
     const [open, setOpen] = useState<OpenKey>(null);
     const [noteView, setNoteView] = useState<NoteView>(null);   // the annotation open in the drawer
     useEffect(() => { if (open !== 'notes') setNoteView(null); }, [open]);
     const [edits, setEdits] = useState(0);
-    const [statsOn, setStatsOn] = useState(false);
-    const stats = useStats(spec, statsOn);
+    const [statsOn, setStatsOn] = useState(true);
+    const [panes, setPanes] = useState<StatKey[]>([]);
+    const [statHover, setStatHover] = useState<{ tile: Tile; mode: HoverMode } | null>(null);
+    const stats = useStats(spec, statsOn || panes.length > 0);
     const [shareOpen, setShareOpen] = useState(false);
-    const [shareSignIn, setShareSignIn] = useState(false);
     const [sharing, setSharing] = useState(false);
     const [shareError, setShareError] = useState<string | null>(null);
     const [shared, setShared] = useState<Shared | null>(null);
@@ -113,9 +110,19 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
     const thinkAt = useRef(0);
     const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
     const promptForm = useRef<HTMLFormElement>(null);
+    const belowRef = useRef<HTMLDivElement>(null);
+    const viewRef = useRef<(() => View | undefined) | null>(null);   // what the card is showing, saved with the link
+    const fitRef = useRef<HTMLDivElement>(null);
     const lastRun = useRef<(() => void) | null>(null);
-    const signIn = useSignIn();
-    const shareRef = useDismiss<HTMLDivElement>(shareSignIn, () => setShareSignIn(false));
+
+    // The stats strip below the card is as wide as the card, which depends on the height left for it: published as a variable
+    useEffect(() => {
+        const below = belowRef.current, fit = fitRef.current;
+        if (!below || !fit) return;
+        const ro = new ResizeObserver(() => below.style.setProperty('--card-w', `${fit.offsetWidth}px`));
+        ro.observe(fit);
+        return () => ro.disconnect();
+    }, []);
 
     // The prompt bar starts where the home prompt was and glides to its place; the rest rises in behind it
     useLayoutEffect(() => {
@@ -210,6 +217,8 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
         setTyped(sentence);
         setShared(null);
         setSuggested(false);
+        setPanes([]);
+        setStatHover(null);
         const { prompt: limited, extras } = limitTokens(sentence, MAX_SERIES);
         setOverflow(extras);
         setMaxNote(extras.length > 0);
@@ -308,36 +317,32 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
     useEffect(() => { sessionStorage.setItem('plotline:prompt', typed); }, [typed]);
-    // A request that failed for lack of a session is retried once the user is in; so is a pending Share
+    // A request that failed for lack of a session is retried once the user is in
     useEffect(() => {
         if (auth.status !== 'in') return;
         if (error?.code === 'unauthorized') lastRun.current?.();
-        if (shareSignIn) { setShareSignIn(false); setShareOpen(true); }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [auth.status]);
 
     // ---------- share ----------
-    const limit = me?.usage.limit ?? null;
-    const dailyReached = daily || (limit !== null && (me?.usage.charts_today ?? 0) >= limit);
     const stale = !!spec && dataKey(spec) !== previewedKey;
     const blocked = !spec || loading || thinking || stale || !!down || !!error || sharing;
     const onShare = () => {
-        if (auth.status !== 'in') { setShareSignIn(v => !v); return; }
         setShareError(null);
         setShareOpen(true);
+        if (!shared && !sharing) void create(true);
     };
     const create = async (remember: boolean) => {
         if (!spec) return;
         setSharing(true);
         setShareError(null);
         try {
-            const r = await createChart({ spec: requestSpec(spec), call: remember });
+            const r = await createChart({ spec: { ...requestSpec(spec), view: viewRef.current?.() }, call: remember });
             setShared({ ...r, title: spec.title, remembered: remember });
             refreshMe();
         } catch (e) {
             const f = toFailure(e);
-            if (f.code === 'quota_exceeded') { setDaily(true); setDailyUntil(f.retryAfter ? Date.now() + f.retryAfter * 1000 : 0); setShareOpen(false); refreshMe(); }
-            else if (f.code === 'unauthorized') { setShareOpen(false); setSignInOpen(true); }
+            if (f.code === 'unauthorized') { setShareOpen(false); setSignInOpen(true); }
             else setShareError(f.message);
         } finally {
             setSharing(false);
@@ -353,7 +358,6 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
     const slotOpen = hasNotes;
     const walletEmpty = !!(spec?.wallet && shown && (shown.data.wallet?.trades.length ?? 0) === 0 && !loading && !thinking);
     const lastAt = shown ? new Date(shown.data.generated_at * 1000).toISOString().slice(11, 16) : undefined;
-    const price = shown?.data.stats.last ?? 0;
     const prices = shown?.data.series.map(s => ({ label: s.label, price: s.candles[s.candles.length - 1][4] })) ?? [];
     const walletToken = spec?.wallet ? spec.series.find(s => s.kind === 'onchain' && s.address === spec.wallet?.token)?.label ?? 'token' : '';
 
@@ -373,6 +377,12 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
         setOpen('notes');
     };
 
+    const togglePane = (k: StatKey) => setPanes(p => (p.includes(k) ? p.filter(x => x !== k) : p.length < MAX_PANES ? [...p, k] : p));
+    const comparePrompt = (t: Tile) => {
+        const syms = spec?.series.map(s => s.label) ?? [];
+        return syms.length > 1 ? `${syms.join(' vs ')} ${t.query}` : `$${syms[0] ?? 'SOL'} ${t.query}`;
+    };
+
     const editable = locked ? {} : {
         hoverHint: 'Click to add an annotation', onPlotClick, onNoteClick,
         onTitleChange: (title: string) => edit(s => ({ ...s, title })),
@@ -380,15 +390,16 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
     };
 
     return (
-        <div style={{ minHeight: '100vh', background: 'var(--bg-tint)', color: 'var(--text-primary)' }}>
-            <SiteHeader account={account} onHome={onHome} padX={80} maxWidth={1520} />
-            <main style={{ width: 1440, maxWidth: '100%', boxSizing: 'border-box', margin: '0 auto', padding: '0 24px 96px', display: 'flex', flexDirection: 'column', gap: 20 }}>
+        <div className="bld-page">
+            <SiteHeader account={account} onHome={onHome} padX="clamp(16px, 5.5vw, 80px)" maxWidth="max(1520px, 75vw)" />
+            <main className="bld-main">
                 {authNotice && <div role="alert" className="bld-banner" style={{ color: 'var(--negative)' }}>Sign-in failed. {authNotice}</div>}
 
                 <div className="bld-row">
                     <span />
                     <div inert={locked} style={{ display: 'flex', flexDirection: 'column', gap: 12, ...lockStyle }}>
-                        <PromptInput value={typed} onChange={v => { setTyped(v); setFixes([]); setSuggested(false); }} onSubmit={v => void runPrompt(v)} tickers={tickers} marks={marks} formRef={promptForm}
+                        <PromptInput value={statHover ? '' : typed} placeholder={statHover ? (statHover.mode === 'add' ? `Add ${statHover.tile.query} to this chart` : comparePrompt(statHover.tile)) : undefined}
+                            onChange={v => { setTyped(v); setFixes([]); setSuggested(false); }} onSubmit={v => void runPrompt(v)} tickers={tickers} marks={marks} formRef={promptForm}
                             disabled={wait > 0 || (thinking && !spec)} autoFocus={!initialPrompt} />
                         {/* Corrections / suggestions open smoothly under the prompt; the common case (none) leaves the chart exactly where the skeleton was */}
                         <div style={{ display: 'grid', gridTemplateRows: slotOpen ? '1fr' : '0fr', transition: 'grid-template-rows var(--dur-xfade) var(--ease-state)' }}>
@@ -418,38 +429,32 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
                             </div>
                         </div>
                     </div>
-                    <div ref={shareRef} style={{ position: 'relative', display: 'flex', justifyContent: 'flex-end', alignItems: 'flex-start', flexWrap: 'wrap', gap: 8, paddingTop: 10 }}>
+                    <div className="bld-share">
                         {wait > 0 && (
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 36, padding: '0 14px', borderRadius: 9999, background: 'var(--surface-2)', font: '500 14px/20px var(--font-sans)', whiteSpace: 'nowrap' }}>
                                 <CountdownRing progress={wait / waitTotal} size={16} />Too fast. Ready in {wait}s
                             </span>
                         )}
                         {locked && onHome && <Button variant="secondary" size="sm" icon={Plus} onClick={onHome}>New chart</Button>}
-                        {dailyReached ? (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '6px 14px', borderRadius: 16, background: 'var(--surface-2)', font: '400 13px/18px var(--font-sans)', maxWidth: 240 }}>
-                                <Clock size={16} style={{ flexShrink: 0 }} /><span>You&rsquo;ve made {me?.usage.charts_today ?? limit} of {limit ?? '…'} charts today. More in {hoursMinutes(dailyUntil ? (dailyUntil - Date.now()) / 1000 : secsToUtcMidnight())}.</span>
-                            </span>
-                        ) : (
-                            <Button variant="primary" size="sm" icon={LinkIcon} disabled={blocked} onClick={onShare}>Create link</Button>
-                        )}
-                        {shareSignIn && (
-                            <div style={{ position: 'absolute', right: 0, top: 54, zIndex: 30 }}>
-                                <SignInPopover onSelect={signIn.choose} busy={signIn.busy} error={signIn.error} unavailable={!LOGIN_CONFIGURED} />
-                            </div>
-                        )}
+                        <Button variant="secondary" size="sm" icon={PanelLeft} disabled={!spec || locked} onClick={() => setOpen(o => (o === 'style' ? null : 'style'))}>Open in editor</Button>
+                        <Button variant="primary" size="sm" icon={LinkIcon} disabled={blocked} onClick={onShare}>Create link</Button>
                     </div>
                 </div>
 
-                <div className="bld-below" data-in={entered || undefined} style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                <div ref={belowRef} className="bld-below" data-in={entered || undefined}>
+                {/* The stage takes the height the rest leaves; the fit box is the card, as large as fits both ways at the chart's aspect */}
+                <div className="bld-stage" style={{ '--ratio': RATIO[spec?.aspect ?? '16:9'] } as CSSProperties}>
+                <div ref={fitRef} className="bld-fit">
                 {thinking || (!chartSpec && !error) ? (
                     <ChartSkeleton loading={thinking || loading} done={arrived} tokens={guess} found={arrived && shown ? shown.spec.series.map(x => x.label) : []} />
                 ) : chartSpec && shown ? (
-                    <div style={{ position: 'relative' }}>
-                        <div className={skelOut ? 'bld-arrive' : undefined} data-in={chartIn || undefined} style={{ position: 'relative', maxWidth: BUILDER_W, marginInline: 'auto' }}>
-                            <div style={{ opacity: down ? 0.3 : loading ? 0.6 : 1, transition: 'opacity var(--dur-state)' }}>
+                    <>
+                        <div className={skelOut ? 'bld-arrive' : undefined} data-in={chartIn || undefined} style={{ position: 'absolute', inset: 0 }}>
+                            <div style={{ height: '100%', opacity: down ? 0.3 : loading ? 0.6 : 1, transition: 'opacity var(--dur-state)' }}>
                                 <MultiLayerCanvas spec={chartSpec} data={shown.data} wordmark tag={suggested ? 'Suggested' : undefined} subtitle={suggested ? 'last 90 days' : undefined}
-                                    animateIn={skelOut} maxWidth={BUILDER_W} {...editable}
-                                    toolbarLead={spec && <div inert={locked} style={lockStyle}><RangeControl spec={spec} edit={edit} open={open} setOpen={setOpen} /></div>} />
+                                    animateIn={skelOut} maxWidth="none" viewRef={viewRef} {...editable}
+                                    toolbarLead={spec && <div inert={locked} style={lockStyle}><RangeControl spec={spec} edit={edit} open={open} setOpen={setOpen} /></div>}
+                                    belowPlot={spec && panes.length > 0 ? <StatPanes panes={panes} stats={stats} spec={spec} data={shown.data} onRemove={togglePane} /> : undefined} />
                             </div>
                             {spec && <AnnotationsDrawer open={open === 'notes' && !locked} spec={spec} data={shown.data} edit={edit} onClose={() => setOpen(null)} view={noteView} onView={setNoteView} />}
                         </div>
@@ -458,28 +463,35 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
                         {!down && !locked && walletEmpty && spec?.wallet && (
                             <StageNote action="Widen range" onAction={widen}>No {walletToken} trades from <span style={{ fontFamily: 'var(--font-mono)' }}>{spec.wallet.address.slice(0, 4)}…{spec.wallet.address.slice(-4)}</span> in this range.</StageNote>
                         )}
-                    </div>
+                    </>
                 ) : (
-                    <div style={{ position: 'relative' }}><ChartSkeleton loading={false} />{down && <UnavailableNotice retryIn={retryIn} onRetry={() => lastRun.current?.()} />}{!down && error && <StageError title={TITLES[error.code] ?? error.code} message={error.message} onSignIn={error.code === 'unauthorized' ? () => setSignInOpen(true) : undefined} />}</div>
+                    <><ChartSkeleton loading={false} />{down && <UnavailableNotice retryIn={retryIn} onRetry={() => lastRun.current?.()} />}{!down && error && <StageError title={TITLES[error.code] ?? error.code} message={error.message} onSignIn={error.code === 'unauthorized' ? () => setSignInOpen(true) : undefined} />}</>
                 )}
+                </div>
+                </div>
                 {chartSpec && shown && !thinking && !down && error && <div className="bld-banner" role="alert"><strong style={{ fontWeight: 500 }}>{TITLES[error.code] ?? error.code}.</strong> <span style={{ color: 'var(--text-secondary)' }}>{error.message}</span></div>}
 
-                {statsOn && spec && shown && !thinking && <StatsStrip state={stats} seriesCount={spec.series.length} />}
+                {statsOn && spec && shown && !thinking && (
+                    <StatsStrip state={stats} seriesCount={spec.series.length} panes={panes} onTogglePane={togglePane}
+                        onNewChart={t => void runPrompt(comparePrompt(t))}
+                        onHover={(tile, mode) => setStatHover(tile ? { tile, mode } : null)} />
+                )}
 
-                {spec && !thinking && (
+                {!spec || thinking ? <div aria-hidden style={{ height: 32, flex: 'none' }} /> : (
                     <div inert={locked} style={{ animation: 'pl-lnd-in var(--dur-xfade) var(--ease-enter) both', ...lockStyle }}>
-                        <SpecChips spec={spec} edit={edit} open={open} setOpen={setOpen} maxNote={maxNote} onMaxNote={setMaxNote} stats={{ on: statsOn, onToggle: () => setStatsOn(v => !v) }} />
+                        <SpecChips spec={spec} data={shown?.data} edit={edit} open={open} setOpen={setOpen} maxNote={maxNote} onMaxNote={setMaxNote} stats={{ on: statsOn, onToggle: () => setStatsOn(v => !v) }} />
                     </div>
                 )}
                 {warnings.length > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'center' }}>
+                    <div className="bld-warnings">
                         {warnings.map(w => <span key={w} className="ui-mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--text-tertiary)' }}><Info size={12} />{w}</span>)}
                     </div>
                 )}
                 </div>
             </main>
             {shareOpen && spec && (
-                <ShareSheet shared={shared} price={price} prices={prices} busy={sharing} error={shareError} signedIn={auth.status === 'in'} onCreate={create} onClose={() => setShareOpen(false)} />
+                <ShareSheet shared={shared} title={spec.title} prices={prices} busy={sharing} error={shareError}
+                    userId={me?.id ?? (auth.status === 'in' ? auth.label : 'anon')} onClose={() => setShareOpen(false)} />
             )}
         </div>
     );
