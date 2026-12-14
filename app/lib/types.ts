@@ -147,7 +147,7 @@ export type SeriesStats = { label: string, class: SeriesClass,
  */
 volume_24h: number | null, 
 /**
- * Wallet count; memecoins on `HOLDERS_ALLOWLIST` only.
+ * Wallet count; memecoins only.
  */
 holders: number | null, 
 /**
@@ -155,7 +155,7 @@ holders: number | null,
  */
 txns_24h: number | null, 
 /**
- * USD; stocks and crypto only.
+ * USD. Memecoins: market cap, or FDV when CoinGecko has none.
  */
 market_cap: number | null, };
 
@@ -179,7 +179,7 @@ export type Plan = "free" | "pro";
  */
 export type Usage = { charts_today: number, limit: number | null, };
 
-export type MeResponse = { id: string, wallet: string | null, plan: Plan, plan_until: string | null, usage: Usage, };
+export type MeResponse = { id: string, email: string | null, wallet: string | null, plan: Plan, plan_until: string | null, usage: Usage, };
 
 export type TokenKind = "onchain" | "coin";
 

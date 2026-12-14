@@ -29,5 +29,8 @@ export async function GET(req: NextRequest) {
     },
   });
   const { error } = await supabase.auth.exchangeCodeForSession(code);
-  return error ? fail(error.message) : NextResponse.redirect(new URL(target, origin));
+  if (error) return fail(error.message);
+  const done = new URL(target, origin);
+  done.searchParams.set("signin", "1"); // the page renders "Signing you in…" on first paint
+  return NextResponse.redirect(done);
 }

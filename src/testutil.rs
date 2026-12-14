@@ -262,7 +262,6 @@ fn config(llm_base: Option<String>) -> Config {
         #[cfg(debug_assertions)]
         auth_dev_user_id: Some(DEV_USER.into()),
         client_ip_header: None,
-        holders_allowlist: Default::default(),
         anon_preview_per_min: 10,
         port: 0,
     }

@@ -59,6 +59,7 @@ pub async fn me(
     let profile = profile_of(pool, &user).await?;
     Ok(Json(MeResponse {
         id: user.clone(),
+        email: profile.email,
         wallet: profile.wallet,
         plan: profile.plan,
         plan_until: profile.plan_until,
@@ -189,7 +190,7 @@ fn demo_spec(now: DateTime<Utc>) -> ChartSpec {
     let ago = |days| now - ChronoDuration::days(days);
     ChartSpec {
         v: 1,
-        variant: Variant::Heat,
+        variant: Variant::Report,
         title: "BONK vs WIF, last 3 months".into(),
         series: vec![
             SeriesSpec::Onchain {

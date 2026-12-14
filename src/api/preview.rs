@@ -183,7 +183,7 @@ async fn with_coin_fallback(
     }
 }
 
-/// Sentence -> validated spec plus warnings. Defaults: heat, last 3 months, dark.
+/// Sentence -> validated spec plus warnings. Defaults: report, last 3 months, dark.
 pub async fn spec_from_prompt(
     state: &AppState,
     prompt: &str,

@@ -14,11 +14,11 @@ import { clamp01, prefersReducedMotion, useReveal, useScrollFrame, useSmoothWhee
 import { Assets, Embeds, Gallery, Platforms, Receipts } from './sections';
 import './landing.css';
 
-type Demo = { text: string; dataset: DatasetKey; shared?: string; url: string };
+type Demo = { text: string; dataset: DatasetKey; url: string };
 const DEMOS: readonly Demo[] = [
-    { text: 'BONK vs WIF since Oct 3, mark the Coinbase listing', dataset: 'bonk-wif', url: 'plotline.app/c/bonk-vs-wif' },
-    { text: 'POPCAT last 90 days, mark where I called it', dataset: 'popcat', shared: 'Called · Sep 9', url: 'plotline.app/c/popcat-call' },
-    { text: 'BONK vs SOL, last 3 months', dataset: 'bonk-sol', url: 'plotline.app/c/bonk-vs-sol' },
+    { text: 'POPCAT, last 90 days', dataset: 'popcat', url: 'plotline.app/c/popcat' },
+    { text: 'TSLAx since October', dataset: 'tslax', url: 'plotline.app/c/tslax' },
+    { text: 'BONK vs WIF vs SOL, last 90 days', dataset: 'bonk-wif-sol', url: 'plotline.app/c/bonk-vs-wif-vs-sol' },
 ];
 const TICKERS = ['BONK', 'WIF', 'SOL', 'JUP', 'JTO', 'POPCAT'];
 
@@ -151,7 +151,7 @@ export default function Landing({ onSubmit, leaving = false, entering = false, f
                                 <span className="h3-livetag"><i className="h3-live" />Live</span>
                             </div>
                             <div ref={chart} style={{ padding: '12px 16px 8px' }}>
-                                <DemoChart dataset={demo.shown.dataset} shared={demo.shown.shared} plotHeight={340} />
+                                <DemoChart dataset={demo.shown.dataset} plotHeight={340} />
                             </div>
                         </div>
                     </div>

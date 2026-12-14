@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { Check, Mail, Search, Wallet, X } from 'lucide-react';
-import { XLogo } from './icons';
 import { Button, TokenLogo, type IconType } from './core';
 import './ui.css';
 
@@ -28,7 +27,7 @@ export function useDismiss<T extends HTMLElement>(active: boolean, onClose: () =
     useEffect(() => { close.current = onClose; });
     useEffect(() => {
         if (!active) return;
-        const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) close.current(); };
+        const away = (e: MouseEvent) => { const t = e.target as Element; if (!ref.current?.contains(t) && !t.closest('.wallet-adapter-modal')) close.current(); }; // the wallet modal is portaled to body: not an outside click
         const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close.current(); };
         document.addEventListener('mousedown', away);
         document.addEventListener('keydown', esc);
@@ -85,7 +84,7 @@ export function TokenSearch({ query, onQuery, tokens, selected, max = 3, onSelec
 }
 
 /** Sign-in options. The chosen method is reported to the caller. */
-export function SignInPopover({ onSelect, busy, error, unavailable }: { onSelect: (m: 'x' | 'google' | 'wallet') => void; busy?: string | null; error?: string | null; unavailable?: boolean }) {
+export function SignInPopover({ onSelect, busy, error, unavailable }: { onSelect: (m: 'google' | 'wallet') => void; busy?: string | null; error?: string | null; unavailable?: boolean }) {
     return (
         <div role="dialog" aria-label="Sign in" className="ui-popover" style={{ width: 'min(340px, calc(100vw - 32px))', padding: 24, gap: 8 }}>
             <span style={{ font: '500 20px/28px var(--font-sans)', letterSpacing: '-0.2px' }}>Sign in to share</span>
@@ -94,9 +93,8 @@ export function SignInPopover({ onSelect, busy, error, unavailable }: { onSelect
                 <p style={{ margin: 0, font: '400 13px/18px var(--font-sans)', color: 'var(--negative)' }}>Sign-in isn&rsquo;t set up on this server yet.</p>
             ) : (
                 <>
-                    <Button variant="ink" fullWidth icon={XLogo} disabled={!!busy} onClick={() => onSelect('x')}>Continue with X</Button>
                     <Button variant="secondary" fullWidth icon={Mail} disabled={!!busy} onClick={() => onSelect('google')}>Continue with Google</Button>
-                    <Button variant="secondary" fullWidth icon={Wallet} disabled={!!busy} onClick={() => onSelect('wallet')}>{busy === 'wallet' ? 'Check your wallet' : 'Connect Solana wallet'}</Button>
+                    <Button variant="secondary" fullWidth icon={Wallet} disabled={!!busy} onClick={() => onSelect('wallet')}>{busy === 'wallet' ? 'Check your wallet' : 'Connect wallet'}</Button>
                 </>
             )}
             {error && <p role="alert" style={{ margin: '4px 0 0', font: '400 13px/18px var(--font-sans)', color: 'var(--negative)' }}>{error}</p>}

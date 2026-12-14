@@ -81,7 +81,7 @@ export default function MultiLayerCanvas({
     const activeIdx = focus < lines.length ? focus : 0;
     const activeLine = lines[activeIdx] ?? lines[0];
     const drawOrder = useMemo(() => [...lines.keys()].filter(i => i !== activeIdx).reverse().concat(activeIdx), [lines, activeIdx]);
-    const variant = spec.variant ?? 'heat';
+    const variant = spec.variant ?? 'report';
     const wallet = spec.wallet && m.wallet ? { ...m.wallet, address: spec.wallet.address } : undefined;
     const subtitle = subtitleProp ?? (spec.range.to ? `${fmtDay(from)} – ${fmtDay(to)}` : `since ${fmtDay(from)}`);
 

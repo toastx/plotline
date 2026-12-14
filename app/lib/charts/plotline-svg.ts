@@ -63,7 +63,7 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
     const { W, k, card, wordmark } = size;
     const H = heightFor(W, spec.aspect);
     const uid = size.id ?? 'pl';
-    const variant = spec.variant ?? 'heat';
+    const variant = spec.variant ?? 'report';
 
     const m = buildModel(spec, data);
     // The window the sharer was looking at (`spec.view`); the lines rebase at its start, like a range tab on the canvas

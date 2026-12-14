@@ -1,5 +1,8 @@
-// Browser auth: Supabase session (X / Google OAuth, Sign in with Solana). Rust only verifies the JWT.
-import { useEffect, useState } from 'react';
+// Browser auth: Supabase session (Google OAuth, Sign in with Solana). Rust only verifies the JWT.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Adapter } from '@solana/wallet-adapter-base';
+import { useWallet } from '@solana/wallet-adapter-react';
+import { useWalletModal } from '@solana/wallet-adapter-react-ui';
 import { createBrowserClient } from '@supabase/ssr';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 
@@ -43,38 +46,38 @@ const need = () => {
     return sb;
 };
 
-/** Redirects to the provider; the session is created by /auth/callback on the way back. 'x' is X's OAuth 2.0 provider. */
-export async function signInWithProvider(provider: 'x' | 'google') {
-    sessionStorage.setItem('plotline:resume', '1'); // OAuth leaves the page: the home shell reopens the builder with the saved prompt
+/** Redirects to the provider; the session is created by /auth/callback on the way back. */
+export async function signInWithProvider(provider: 'google') {
     const { error } = await need().auth.signInWithOAuth({ provider, options: { redirectTo: `${location.origin}/auth/callback?next=/` } });
     if (error) throw error;
 }
 
-type SolanaProvider = { isPhantom?: boolean; connect?: () => Promise<{ publicKey: { toString(): string } }> } & Record<string, unknown>;
-declare global {
-    interface Window { solana?: SolanaProvider; phantom?: { solana?: SolanaProvider }; backpack?: { solana?: SolanaProvider } }
+/** Opens the wallet-select modal and resolves with the chosen, connected wallet. Rejects if the modal is dismissed. */
+export function useConnectWallet() {
+    const { wallet, select } = useWallet();
+    const { visible, setVisible } = useWalletModal();
+    const pending = useRef<{ resolve: (w: ConnectedWallet) => void; reject: (e: Error) => void } | null>(null);
+    useEffect(() => {
+        const p = pending.current;
+        if (!p || visible) return;
+        pending.current = null;
+        if (!wallet) return p.reject(new Error('No wallet selected.'));
+        wallet.adapter.connect().then(() => p.resolve({ adapter: wallet.adapter, address: wallet.adapter.publicKey?.toBase58() ?? '' }), p.reject);
+    }, [visible, wallet]);
+    return useCallback(() => new Promise<ConnectedWallet>((resolve, reject) => {
+        select(null); // a dismissed modal then reads as "no wallet", not as a stale earlier pick
+        pending.current = { resolve, reject };
+        setVisible(true);
+    }), [select, setVisible]);
 }
+type ConnectedWallet = { adapter: Adapter; address: string };
 
-const injectedWallet = () => {
-    const wallet = window.phantom?.solana ?? window.backpack?.solana ?? window.solana;
-    if (!wallet) throw new Error('No Solana wallet found. Install Phantom or Backpack and reload.');
-    return wallet;
-};
-
-/** The injected wallet's address (Phantom or Backpack, else `window.solana`), asking it to connect if needed. No login. */
-export async function connectedAddress() {
-    const connect = injectedWallet().connect;
-    if (!connect) throw new Error('This wallet cannot be connected from the page.');
-    return (await connect()).publicKey.toString();
-}
-
-/** Sign in with Solana through an injected wallet. No redirect: the session arrives via onAuthStateChange. */
-export async function signInWithSolana() {
-    const wallet = injectedWallet();
+/** Sign in with Solana through the picked wallet. No redirect: the session arrives via onAuthStateChange. */
+export async function signInWithSolana(wallet: Adapter) {
     const { error } = await need().auth.signInWithWeb3({
         chain: 'solana',
         statement: 'Sign in to plotline', // Phantom requires a statement, and it must be a single line
-        wallet: wallet as never, // our injected-provider shape is narrower than the SDK's SolanaWallet
+        wallet: wallet as never, // the adapter's ReadonlyUint8Array output is the SDK's Uint8Array at runtime
     });
     if (error) throw error;
 }

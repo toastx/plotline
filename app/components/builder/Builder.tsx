@@ -397,12 +397,12 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
 
                 <div className="bld-row">
                     <span />
-                    <div inert={locked} style={{ display: 'flex', flexDirection: 'column', gap: 12, ...lockStyle }}>
+                    <div inert={locked} style={{ display: 'flex', flexDirection: 'column', ...lockStyle }}>
                         <PromptInput value={statHover ? '' : typed} placeholder={statHover ? (statHover.mode === 'add' ? `Add ${statHover.tile.query} to this chart` : comparePrompt(statHover.tile)) : undefined}
                             onChange={v => { setTyped(v); setFixes([]); setSuggested(false); }} onSubmit={v => void runPrompt(v)} tickers={tickers} marks={marks} formRef={promptForm}
                             disabled={wait > 0 || (thinking && !spec)} autoFocus={!initialPrompt} />
                         {/* Corrections / suggestions open smoothly under the prompt; the common case (none) leaves the chart exactly where the skeleton was */}
-                        <div style={{ display: 'grid', gridTemplateRows: slotOpen ? '1fr' : '0fr', transition: 'grid-template-rows var(--dur-xfade) var(--ease-state)' }}>
+                        <div style={{ display: 'grid', gridTemplateRows: slotOpen ? '1fr' : '0fr', marginTop: slotOpen ? 12 : 0, transition: 'grid-template-rows var(--dur-xfade) var(--ease-state), margin-top var(--dur-xfade) var(--ease-state)' }}>
                             <div style={{ overflow: 'hidden', minHeight: 0 }}>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12, justifyContent: 'center' }}>
                         {fixes.length > 0 && !thinking && (
@@ -454,7 +454,7 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
                                 <MultiLayerCanvas spec={chartSpec} data={shown.data} wordmark tag={suggested ? 'Suggested' : undefined} subtitle={suggested ? 'last 90 days' : undefined}
                                     animateIn={skelOut} maxWidth="none" viewRef={viewRef} {...editable}
                                     toolbarLead={spec && <div inert={locked} style={lockStyle}><RangeControl spec={spec} edit={edit} open={open} setOpen={setOpen} /></div>}
-                                    belowPlot={spec && panes.length > 0 ? <StatPanes panes={panes} stats={stats} spec={spec} data={shown.data} onRemove={togglePane} /> : undefined} />
+                                    belowPlot={spec ? <StatPanes panes={panes} stats={stats} spec={spec} data={shown.data} onRemove={togglePane} /> : undefined} />
                             </div>
                             {spec && <AnnotationsDrawer open={open === 'notes' && !locked} spec={spec} data={shown.data} edit={edit} onClose={() => setOpen(null)} view={noteView} onView={setNoteView} />}
                         </div>

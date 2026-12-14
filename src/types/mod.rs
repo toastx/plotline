@@ -11,9 +11,9 @@ use ts_rs::TS;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum Variant {
-    #[default]
     Heat,
     Hairline,
+    #[default]
     Report,
     Layers,
     #[serde(alias = "steps")]
@@ -390,7 +390,7 @@ pub struct StatsRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum SeriesClass {
-    /// A Solana token: volume, holders, txns.
+    /// A Solana token: volume, market cap, holders, txns.
     Memecoin,
     /// A tokenised stock or ETF: volume, market cap.
     Stock,
@@ -406,11 +406,11 @@ pub struct SeriesStats {
     pub class: SeriesClass,
     /// USD. Memecoins: all pools of the token; others: all markets.
     pub volume_24h: Option<f64>,
-    /// Wallet count; memecoins on `HOLDERS_ALLOWLIST` only.
+    /// Wallet count; memecoins only.
     pub holders: Option<f64>,
     /// Swaps in the last 24h across the token's top pools; memecoins only.
     pub txns_24h: Option<f64>,
-    /// USD; stocks and crypto only.
+    /// USD. Memecoins: market cap, or FDV when CoinGecko has none.
     pub market_cap: Option<f64>,
 }
 
@@ -471,6 +471,7 @@ pub struct Usage {
 #[derive(Debug, Clone, Serialize, TS)]
 pub struct MeResponse {
     pub id: String,
+    pub email: Option<String>,
     pub wallet: Option<String>,
     pub plan: Plan,
     pub plan_until: Option<DateTime<Utc>>,
@@ -660,7 +661,7 @@ mod tests {
             assert_eq!(serde_json::from_str::<Variant>(&json).expect("roundtrip"), *v);
             assert!(!Variant::ALL[..i].contains(v), "duplicate {}", v.name());
         }
-        assert_eq!(Variant::default(), Variant::Heat);
+        assert_eq!(Variant::default(), Variant::Report);
         assert!(serde_json::from_str::<Variant>("\"lime\"").is_err());
         // Specs saved before the rename still load, as the new name.
         assert_eq!(
@@ -694,7 +695,7 @@ mod tests {
                 "range":{"from":"2026-09-03T00:00:00Z","to":null}}"#,
         )
         .unwrap();
-        assert_eq!(spec.variant, Variant::Heat);
+        assert_eq!(spec.variant, Variant::Report);
         assert_eq!(spec.theme, Theme::default());
         assert!(spec.annotations.is_empty());
         assert_eq!((spec.aspect, spec.aside), (Aspect::Wide, None));

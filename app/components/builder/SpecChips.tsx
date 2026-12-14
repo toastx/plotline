@@ -10,7 +10,7 @@ import { ASPECTS } from '@/lib/charts/layout';
 import { fmtDay } from '@/lib/charts/model';
 import { resolveSeriesStyles } from '@/lib/charts/plotline';
 import { renderPlotlineSvg, themeColors } from '@/lib/charts/plotline-svg';
-import { connectedAddress } from '@/lib/auth';
+import { useConnectWallet } from '@/lib/auth';
 import { ApiFailure, isAbort, searchTokens } from '@/lib/client-api';
 import {
     BASE58, MAX_SERIES, PRESET_DAYS, THEME_NAMES, VARIANT_NAMES, daysAgo, fitRange, midpoint, presetOf, rangeLabel, sameSeries, describeToken, seriesFrom, seriesKey, setCandles, without,
@@ -94,6 +94,7 @@ function WalletMenu({ spec, edit }: { spec: ChartSpec; edit: Edit }) {
     const onchain = spec.series.flatMap(x => (x.kind === 'onchain' ? [x] : []));
     const token = spec.wallet?.token ?? onchain[0]?.address;
     const [walletError, setWalletError] = useState<string>();
+    const connectWallet = useConnectWallet();
     const ok = BASE58.test(addr.trim());
     // Empty removes the overlay; a valid address applies it; anything in between stays local until it is valid
     const commit = (value: string, tok: string | undefined) => {
@@ -110,7 +111,7 @@ function WalletMenu({ spec, edit }: { spec: ChartSpec; edit: Edit }) {
                         <TextField mono size="sm" icon={Wallet} placeholder="Solana wallet address" spellCheck={false} value={addr} aria-label="Wallet address"
                             error={walletError ?? (addr.trim() && !ok ? 'A Solana address is 32 to 44 characters. Not applied yet.' : undefined)}
                             onChange={e => { setWalletError(undefined); setAddr(e.target.value); commit(e.target.value, token); }} />
-                        <Button variant="secondary" size="sm" icon={Wallet} onClick={() => connectedAddress().then(a => { setWalletError(undefined); setAddr(a); commit(a, token); }, e => setWalletError(e instanceof Error ? e.message : 'Could not connect the wallet.'))}>Use my wallet</Button>
+                        <Button variant="secondary" size="sm" icon={Wallet} onClick={() => connectWallet().then(({ address: a }) => { setWalletError(undefined); setAddr(a); commit(a, token); }, e => setWalletError(e instanceof Error ? e.message : 'Could not connect the wallet.'))}>Use my wallet</Button>
                         <label className="ui-field">
                             <span className="ui-field-label">Token</span>
                             <SegmentedControl fullWidth value={token ?? ''} onChange={v => commit(addr, v)} options={onchain.map(x => ({ value: x.address, label: x.label }))} />
@@ -193,7 +194,7 @@ export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, on
 
     return (
         <div ref={ref} className="bld-chips">
-            {wrap(<Chip icon={Palette} label={`${VARIANT_NAMES[spec.variant]} · ${spec.aspect}`} caret active={open === 'style'} onClick={() => toggle('style')} />, 'style', <StyleMenu spec={spec} data={data} edit={edit} onClose={() => setOpen(null)} />)}
+            {wrap(<Chip icon={Palette} label={VARIANT_NAMES[spec.variant]} caret active={open === 'style'} onClick={() => toggle('style')} />, 'style', <StyleMenu spec={spec} data={data} edit={edit} onClose={() => setOpen(null)} />)}
 
             {spec.series.map((s, i) => wrap(
                 <Chip logo={<TokenLogo symbol={s.label} src={data?.series[i]?.image} size={24} />} label={s.label} active={open === `swap:${i}`} onClick={() => toggle(`swap:${i}`)}
@@ -212,9 +213,9 @@ export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, on
             {/* Wide screens set the range from the control on the chart card; this chip is its stand-in below 1100px */}
             {wrap(<Chip icon={Calendar} label={rangeLabel(spec.range, fmtDay)} caret active={open === 'range'} onClick={() => toggle('range')} />, 'range', <RangeMenu spec={spec} edit={edit} onClose={() => setOpen(null)} />, undefined, 'bld-range-chip')}
 
-            <Chip icon={MessageSquare} label={spec.annotations.length ? String(spec.annotations.length) : '+'} caret={spec.annotations.length > 0} active={open === 'notes'} onClick={() => toggle('notes')} title="Annotations" />
+            <Chip icon={MessageSquare} label={spec.annotations.length ? String(spec.annotations.length) : '+'} active={open === 'notes'} onClick={() => toggle('notes')} title="Annotations" />
 
-            <Chip icon={AlignLeft} label="Note" active={noteFocused} onClick={() => document.getElementById(NOTE_INPUT)?.focus()} title="Edit the note under the title" />
+            <Chip icon={AlignLeft} label="Note" active={noteFocused || !!spec.aside} onClick={() => document.getElementById(NOTE_INPUT)?.focus()} title="Edit the note under the title" />
             {stats && <Chip icon={ChartColumn} label="Stats" active={stats.on} onClick={stats.onToggle} title="Show stats under the chart" />}
 
             {wrap(<Chip icon={MapPin} label={anchor ? `${anchorWord(anchor.kind)} · ${fmtDay(Date.parse(anchor.at) / 1000)}` : '+'} caret={!!anchor} active={open === 'anchor'} onClick={() => toggle('anchor')} />, 'anchor', (

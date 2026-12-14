@@ -1,0 +1,13 @@
+/* Wallet-select modal (@solana/wallet-adapter-react-ui) in the app's tokens. */
+.wallet-adapter-modal { background: var(--overlay-scrim); font-family: var(--font-sans); }
+.wallet-adapter-modal-wrapper { background: var(--surface-3); color: var(--text-primary); border: 1px solid var(--border-hairline); border-radius: var(--radius-lg); box-shadow: none; font-family: var(--font-sans); }
+.wallet-adapter-modal-title { color: var(--text-primary); font-family: var(--font-sans); }
+.wallet-adapter-modal-list .wallet-adapter-button { color: var(--text-primary); font-family: var(--font-sans); }
+.wallet-adapter-modal-list .wallet-adapter-button:not([disabled]):hover { background: var(--surface-2); }
+.wallet-adapter-modal-list-more { color: var(--text-secondary); }
+.wallet-adapter-modal-list-more svg { fill: var(--text-secondary); }
+.wallet-adapter-modal-middle-button { background: var(--accent-fill); color: var(--on-accent-fill); }
+.wallet-adapter-modal-button-close { background: var(--surface-2); }
+.wallet-adapter-modal-button-close svg { fill: var(--text-tertiary); }
+.wallet-adapter-modal-button-close:hover svg { fill: var(--text-primary); }
+.wallet-adapter-modal-button-close:focus-visible, .wallet-adapter-button:not([disabled]):focus-visible { outline-color: var(--focus-line); }

@@ -1,7 +1,5 @@
 //! Process configuration, loaded once from the environment.
 
-use std::collections::HashSet;
-
 use anyhow::{Context, Result};
 use axum::http::HeaderName;
 use secrecy::SecretString;
@@ -26,8 +24,6 @@ pub struct Config {
     pub llm: Option<LlmConfig>,
     /// Header that carries the real client IP behind a proxy; unset means the socket address.
     pub client_ip_header: Option<HeaderName>,
-    /// Mint addresses or coin ids whose holder count `POST /v1/charts/stats` fetches. Empty: nobody.
-    pub holders_allowlist: HashSet<String>,
     /// Previews per minute and IP for callers without an account.
     pub anon_preview_per_min: u32,
     /// Debug builds only: `Authorization: Bearer dev` acts as this user.
@@ -38,15 +34,6 @@ pub struct Config {
 
 fn optional(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
-}
-
-/// Comma-separated entries, trimmed, blanks dropped.
-fn parse_list(raw: &str) -> HashSet<String> {
-    raw.split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect()
 }
 
 impl Config {
@@ -85,7 +72,6 @@ impl Config {
                 .map(|h| HeaderName::from_bytes(h.trim().to_ascii_lowercase().as_bytes()))
                 .transpose()
                 .context("CLIENT_IP_HEADER is not a valid header name")?,
-            holders_allowlist: parse_list(&optional("HOLDERS_ALLOWLIST").unwrap_or_default()),
             anon_preview_per_min: optional("ANON_PREVIEW_PER_MIN")
                 .map(|n| n.parse().context("ANON_PREVIEW_PER_MIN is not a number"))
                 .transpose()?
@@ -97,22 +83,5 @@ impl Config {
                 .transpose()?
                 .unwrap_or(8080),
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn allowlist_is_trimmed_and_ignores_blanks() {
-        assert_eq!(parse_list(""), HashSet::new());
-        assert_eq!(
-            parse_list(" bonk, DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263 ,,"),
-            HashSet::from([
-                "bonk".to_owned(),
-                "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263".to_owned()
-            ])
-        );
     }
 }

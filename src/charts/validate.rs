@@ -124,7 +124,7 @@ mod tests {
     fn spec(n: usize, from: &str, to: Option<&str>) -> ChartSpec {
         ChartSpec {
             v: 1,
-            variant: Variant::Heat,
+            variant: Variant::Report,
             title: "t".into(),
             series: (0..n)
                 .map(|i| SeriesSpec::Coin {

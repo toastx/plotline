@@ -1,9 +1,9 @@
 //! `POST /v1/charts/stats`: the value tiles under the chart, one set per series.
 //!
 //! Coins (stocks, crypto) get volume and market cap from one batched `/coins/markets` call.
-//! Solana tokens (memecoins) get volume from one batched token call, txns from their pools and,
-//! only for tokens on `HOLDERS_ALLOWLIST`, holders from the token info. A 404 from CoinGecko
-//! means "no data" and becomes `null`; any other upstream failure fails the request.
+//! Solana tokens (memecoins) get volume and market cap (FDV when unknown) from one batched token
+//! call, txns from their pools and holders from the token info. A 404 from CoinGecko means
+//! "no data" and becomes `null`; any other upstream failure fails the request.
 
 use std::{collections::HashMap, time::Duration};
 
@@ -45,11 +45,12 @@ struct MarketRow {
     total_volume: Option<f64>,
 }
 
-/// One token of `/tokens/multi`; CoinGecko sends the volume as a string, `null` when unknown.
+/// One token of `/tokens/multi`; CoinGecko sends the USD figures as strings, `null` when unknown.
 #[derive(Deserialize)]
 struct Token {
     address: String,
-    coingecko_coin_id: Option<String>,
+    market_cap_usd: Option<String>,
+    fdv_usd: Option<String>,
     volume_usd: TokenVolume,
 }
 
@@ -162,29 +163,21 @@ fn coin_stats(label: &str, id: &str, row: Option<&MarketRow>) -> SeriesStats {
     }
 }
 
-/// Memecoin tiles; holders only when the mint or its coin id is on the allowlist.
+/// Memecoin tiles.
 async fn memecoin_stats(
     state: &AppState,
     label: &str,
     mint: &str,
     token: Option<&Token>,
 ) -> Result<SeriesStats, AppError> {
-    let allow = &state.config.holders_allowlist;
-    let coin_id = token.and_then(|t| t.coingecko_coin_id.as_ref());
-    let allowed = allow.contains(mint) || coin_id.is_some_and(|id| allow.contains(id));
-    let (txns_24h, holders) = tokio::try_join!(txns(&state.cg, mint), async {
-        match allowed {
-            true => holders(&state.cg, mint).await,
-            false => Ok(None),
-        }
-    })?;
+    let (txns_24h, holders) = tokio::try_join!(txns(&state.cg, mint), holders(&state.cg, mint))?;
     Ok(SeriesStats {
         label: label.to_owned(),
         class: SeriesClass::Memecoin,
         volume_24h: token.and_then(|t| t.volume_usd.h24.as_deref()?.parse().ok()),
         holders,
         txns_24h,
-        market_cap: None,
+        market_cap: token.and_then(|t| t.market_cap_usd.as_ref().or(t.fdv_usd.as_ref())?.parse().ok()),
     })
 }
 
@@ -235,21 +228,21 @@ mod tests {
     use super::*;
     use crate::testutil::{BONK, serve, spawn_app, state_tweaked};
 
-    /// Mint with a coin id ("bonk").
     const LISTED: &str = BONK;
-    /// Mint without a coin id and with `null` figures, like a fresh pump.fun token.
+    /// Mint with `null` figures, like a fresh pump.fun token.
     const UNLISTED: &str = "Fosy2TNLZ8ksFD9d7um4KZPtTb3jXfMspWYUuHVgpump";
     /// Mint whose pools endpoint is a 404.
     const NO_POOLS: &str = "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm";
 
     fn token(mint: &str) -> Option<Value> {
-        let (coin_id, volume) = match mint {
-            LISTED => (json!("bonk"), json!("900")),
-            UNLISTED => (json!(null), json!(null)),
-            NO_POOLS => (json!(null), json!("5")),
+        let (volume, market_cap, fdv) = match mint {
+            LISTED => (json!("900"), json!("5000"), json!("5100")),
+            UNLISTED => (json!(null), json!(null), json!("3107.5")),
+            NO_POOLS => (json!("5"), json!(null), json!(null)),
             _ => return None,
         };
-        Some(json!({"attributes": {"address": mint, "coingecko_coin_id": coin_id, "volume_usd": {"h24": volume}}}))
+        Some(json!({"attributes": {"address": mint, "volume_usd": {"h24": volume},
+            "market_cap_usd": market_cap, "fdv_usd": fdv}}))
     }
 
     fn pool(buys: u64, sells: u64) -> Value {
@@ -316,10 +309,8 @@ mod tests {
         (cg, paths)
     }
 
-    /// App with the mock CoinGecko and `allowlist` as `HOLDERS_ALLOWLIST`.
-    async fn app(allowlist: &[&str]) -> (String, Arc<Mutex<Vec<String>>>) {
-        let allowlist: Vec<String> = allowlist.iter().map(|s| (*s).to_owned()).collect();
-        let mut state = state_tweaked(|cfg, _| cfg.holders_allowlist = allowlist.into_iter().collect()).await;
+    async fn app() -> (String, Arc<Mutex<Vec<String>>>) {
+        let mut state = state_tweaked(|_, _| {}).await;
         let (cg, paths) = mock_cg().await;
         state.cg = cg;
         (spawn_app(state).await, paths)
@@ -355,8 +346,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn memecoins_get_volume_txns_and_allowlisted_holders() {
-        let (base, _) = app(&[LISTED]).await;
+    async fn memecoins_get_volume_txns_and_holders() {
+        let (base, _) = app().await;
 
         let out = series(
             &base,
@@ -367,37 +358,19 @@ mod tests {
         assert_eq!(
             out[0],
             json!({"label": "BONK", "class": "memecoin", "volume_24h": 900.0, "holders": 1_000.0,
-                "txns_24h": 200.0, "market_cap": null})
+                "txns_24h": 200.0, "market_cap": 5_000.0})
         );
-        // Not on the allowlist, and nothing but `null` from CoinGecko for the rest.
+        // No market cap falls back to FDV; the other figures are `null` from CoinGecko.
         assert_eq!(
             out[1],
             json!({"label": "CAMP", "class": "memecoin", "volume_24h": null, "holders": null,
-                "txns_24h": 6.0, "market_cap": null})
+                "txns_24h": 6.0, "market_cap": 3_107.5})
         );
-    }
-
-    #[tokio::test]
-    async fn holders_are_fetched_only_for_allowlisted_mints_or_coin_ids() {
-        let by_mint = app(&[LISTED]).await;
-        let by_coin_id = app(&["bonk"]).await;
-        let empty = app(&[]).await;
-        let req = body(json!([onchain(LISTED, "BONK")]));
-
-        for (app, holders) in [(&by_mint, 1_000.0), (&by_coin_id, 1_000.0)] {
-            assert_eq!(series(&app.0, &req).await[0]["holders"], holders);
-        }
-        assert_eq!(series(&empty.0, &req).await[0]["holders"], Value::Null);
-
-        let fetched_info =
-            |paths: &Arc<Mutex<Vec<String>>>| paths.lock().expect("log").iter().any(|p| p.ends_with("/info"));
-        assert!(fetched_info(&by_mint.1) && fetched_info(&by_coin_id.1));
-        assert!(!fetched_info(&empty.1), "no allowlist, no holders call");
     }
 
     #[tokio::test]
     async fn stocks_and_crypto_get_volume_and_market_cap_in_one_call() {
-        let (base, paths) = app(&[]).await;
+        let (base, paths) = app().await;
         let req = body(json!([
             coin("tesla-xstock", "TSLAx"),
             coin("nvidia-xstock", "NVDAx"),
@@ -423,17 +396,18 @@ mod tests {
 
     #[tokio::test]
     async fn missing_pools_are_null_not_errors() {
-        let (base, _) = app(&[]).await;
+        let (base, _) = app().await;
 
         let out = series(&base, &body(json!([onchain(NO_POOLS, "X")]))).await;
 
         assert_eq!(out[0]["volume_24h"], 5.0);
         assert_eq!(out[0]["txns_24h"], Value::Null);
+        assert_eq!(out[0]["market_cap"], Value::Null);
     }
 
     #[tokio::test]
     async fn repeating_a_request_costs_no_upstream_calls() {
-        let (base, paths) = app(&[LISTED]).await;
+        let (base, paths) = app().await;
         let req = body(json!([onchain(LISTED, "BONK"), coin("bitcoin", "BTC")]));
         series(&base, &req).await;
         let after_first = paths.lock().expect("log").len();
@@ -446,7 +420,7 @@ mod tests {
 
     #[tokio::test]
     async fn bad_specs_are_400() {
-        let (base, paths) = app(&[]).await;
+        let (base, paths) = app().await;
 
         let res = post(&base, &body(json!([]))).await;
 

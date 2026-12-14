@@ -175,7 +175,7 @@ button.ui-chip:hover { background: var(--surface-2-hover); }
 /* builder layout: one screen. The card (.bld-fit) is as large as fits the height the rest leaves and the width of the page, at the chart's aspect */
 .bld-page { height: 100dvh; min-height: 560px; display: flex; flex-direction: column; background: var(--bg-tint); color: var(--text-primary); }
 .bld-main { flex: 1; min-height: 0; width: 100%; max-width: max(1440px, 72vw); box-sizing: border-box; margin: 0 auto; padding: 0 clamp(12px, 2vw, 24px) clamp(10px, 2vh, 20px); display: flex; flex-direction: column; gap: clamp(10px, 1.6vh, 20px); }
-.bld-row { display: grid; grid-template-columns: 1fr minmax(0, clamp(360px, 50vw, 960px)) 1fr; gap: clamp(10px, 1.4vw, 20px); align-items: start; }
+.bld-row { display: grid; grid-template-columns: 1fr minmax(0, clamp(360px, 50vw, 720px)) 1fr; gap: clamp(10px, 1.4vw, 20px); align-items: start; }
 @media (max-width: 1100px) { .bld-row { grid-template-columns: minmax(0, 1fr) auto; } .bld-row > :first-child { display: none; } }
 /* The chart card's range control fits from 1100px; below that the range chip in the chip row does the job */
 @media (max-width: 1099px) { .bld-range-ctl { display: none; } }
@@ -237,7 +237,7 @@ button.ui-chip:hover { background: var(--surface-2-hover); }
 .bld-stat[data-disabled] { cursor: default; }
 .bld-stat-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .bld-stat-label { font: 500 15px/20px var(--font-sans); color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bld-stat-acts { display: flex; align-items: center; gap: 10px; flex: none; }
+.bld-stat-acts { display: flex; align-items: center; gap: 12px; flex: none; }
 .bld-stat-badge { display: inline-flex; align-items: center; gap: 4px; font: 500 12px/16px var(--font-sans); color: var(--text-tertiary); white-space: nowrap; }
 .bld-stat-new { opacity: 0; display: inline-flex; align-items: center; gap: 4px; font: 500 12px/16px var(--font-sans); color: var(--accent-ink); cursor: pointer; white-space: nowrap; transition: opacity 120ms ease-out, color 120ms ease-out; }
 .bld-stat[data-hover] .bld-stat-new { opacity: 1; }
@@ -260,15 +260,15 @@ button.ui-chip:hover { background: var(--surface-2-hover); }
   .bld-stat-row span { font-size: 15px; line-height: 20px; }
 }
 .bld-panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; row-gap: 8px; }
-.bld-pane { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px dashed var(--border-hairline); min-width: 0; animation: pl-enter 220ms var(--ease-enter); }
-.bld-pane-head { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.bld-pane { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px dashed var(--border-hairline); min-width: 0; }
+.bld-pane-head { display: flex; align-items: center; gap: 12px; min-width: 0; flex-wrap: wrap; }
 .bld-pane-title { font: 500 12px/16px var(--font-sans); color: var(--text-primary); }
-.bld-pane-val { display: inline-flex; align-items: center; gap: 5px; font: 400 12px/16px var(--font-mono); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+.bld-pane-val { display: inline-flex; align-items: center; gap: 6px; font: 400 12px/16px var(--font-mono); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
 .bld-pane-dot { width: 7px; height: 7px; border-radius: 9999px; flex: none; }
-.bld-pane-rm { margin-left: auto; width: 22px; height: 22px; border-radius: 9999px; border: 0; background: transparent; color: var(--text-tertiary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.bld-pane-rm { margin-left: auto; width: 24px; height: 24px; border-radius: 9999px; border: 0; background: transparent; color: var(--text-tertiary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .bld-pane-rm:hover { background: var(--surface-2); color: var(--text-primary); }
-.bld-pane-bars { display: flex; align-items: flex-end; gap: 2px; height: 42px; }
-.bld-pane-svg { width: 100%; height: 42px; display: block; }
+.bld-pane-bars { display: flex; align-items: flex-end; gap: 2px; height: 48px; }
+.bld-pane-svg { width: 100%; height: 48px; display: block; }
 .bld-chips { position: relative; display: flex; gap: 8px; justify-content: center; align-items: flex-start; flex-wrap: wrap; }
 .bld-chip { position: relative; }
 .bld-pop { position: absolute; bottom: 40px; z-index: 20; }

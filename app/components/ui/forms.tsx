@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type Ref, type SyntheticEvent } from 'react';
 import { ArrowUp, ChevronLeft, ChevronRight } from 'lucide-react';
 import './ui.css';
 
@@ -38,10 +38,12 @@ export function PromptInput({ value, onChange, onSubmit, tickers = [], marks = [
         out.push(...hit(rest, 'end'));
         return out;
     }, [value, tickers, marks]);
+    const shown = useRef<HTMLDivElement>(null); // the mirror's text: the input scrolls its own (transparent) text to the caret, this follows it
+    const follow = (e: SyntheticEvent<HTMLInputElement>) => { if (shown.current) shown.current.style.transform = `translateX(${-e.currentTarget.scrollLeft}px)`; };
     return (
         <form ref={formRef} className="ui-prompt" style={style} onSubmit={e => { e.preventDefault(); if (value.trim()) onSubmit?.(value); }}>
-            <div aria-hidden="true" className="ui-prompt-text ui-prompt-mirror">{mirror}</div>
-            <input className="ui-prompt-text" value={value} disabled={disabled} placeholder={placeholder} autoFocus={autoFocus} aria-label={ariaLabel} onChange={e => onChange?.(e.target.value)} />
+            <div aria-hidden="true" className="ui-prompt-text ui-prompt-mirror"><div ref={shown}>{mirror}</div></div>
+            <input className="ui-prompt-text" value={value} disabled={disabled} placeholder={placeholder} autoFocus={autoFocus} aria-label={ariaLabel} onChange={e => onChange?.(e.target.value)} onScroll={follow} onSelect={follow} onInput={follow} />
             <button type="submit" className="ui-prompt-submit" aria-label="Make chart" disabled={disabled || !value.trim()}><ArrowUp size={20} /></button>
         </form>
     );

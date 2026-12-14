@@ -16,7 +16,7 @@ const META: Record<StatKey, { label: string; query: string; info: string }> = {
 };
 /** Tiles per class of the first series. No P/E: there is no data source for it. */
 const TILE_SET = {
-    memecoin: ['volume_24h', 'holders', 'txns_24h'],
+    memecoin: ['volume_24h', 'holders', 'txns_24h', 'market_cap'],
     stock: ['volume_24h', 'market_cap'],
     crypto: ['volume_24h', 'market_cap'],
 } as const satisfies Record<SeriesClass, readonly StatKey[]>;

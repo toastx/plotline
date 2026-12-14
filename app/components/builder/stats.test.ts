@@ -7,7 +7,7 @@ const stat = (label: string, cls: SeriesClass, over: Partial<SeriesStats> = {}):
 const labels = (series: SeriesStats[]) => statTiles(series).map(t => t.label);
 
 describe('tile set', () => {
-    test('memecoin: volume, holders, txns', () => expect(labels([stat('BONK', 'memecoin')])).toEqual(['Volume · 24h', 'Holders', 'Txns · 24h']));
+    test('memecoin: volume, holders, txns, market cap', () => expect(labels([stat('BONK', 'memecoin')])).toEqual(['Volume · 24h', 'Holders', 'Txns · 24h', 'Market cap']));
     test('stock and crypto: volume and market cap, no P/E', () => {
         expect(labels([stat('TSLAx', 'stock')])).toEqual(['Volume · 24h', 'Market cap']);
         expect(labels([stat('BTC', 'crypto')])).toEqual(['Volume · 24h', 'Market cap']);

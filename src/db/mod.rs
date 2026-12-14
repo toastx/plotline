@@ -62,19 +62,21 @@ pub async fn ensure_profile(pool: &PgPool, user: &str) -> Result<(), AppError> {
 
 /// A profile as shown by `/v1/me`; `plan` is already expiry-aware.
 pub struct Profile {
+    pub email: Option<String>,
     pub wallet: Option<String>,
     pub plan: Plan,
     pub plan_until: Option<DateTime<Utc>>,
 }
 
 pub async fn profile(pool: &PgPool, user: &str) -> Result<Profile, AppError> {
-    let sql = format!("select p.wallet, {EFFECTIVE_PLAN}, p.plan_until from profiles p where p.id = $1::uuid");
-    let (wallet, plan, plan_until) =
-        sqlx::query_as::<_, (Option<String>, String, Option<DateTime<Utc>>)>(AssertSqlSafe(sql))
+    let sql = format!("select p.email, p.wallet, {EFFECTIVE_PLAN}, p.plan_until from profiles p where p.id = $1::uuid");
+    let (email, wallet, plan, plan_until) =
+        sqlx::query_as::<_, (Option<String>, Option<String>, String, Option<DateTime<Utc>>)>(AssertSqlSafe(sql))
             .bind(user)
             .fetch_one(pool)
             .await?;
     Ok(Profile {
+        email,
         wallet,
         plan: plan_of(&plan),
         plan_until,
@@ -282,6 +284,18 @@ mod tests {
             .expect("user");
         let p = profile(&pool, u1).await.expect("trigger made profile");
         assert_eq!(p.plan, Plan::Free);
+        // The trigger syncs email and wallet on update; a later login without them keeps them.
+        for set in [
+            "update auth.users set email = 'a@b.c', raw_user_meta_data = '{\"custom_claims\":{\"address\":\"WaLLet111\"}}' where id = $1::uuid",
+            "update auth.users set email = null, raw_user_meta_data = '{}' where id = $1::uuid",
+        ] {
+            sqlx::query(set).bind(u1).execute(&pool).await.expect("update user");
+            let p = profile(&pool, u1).await.expect("profile");
+            assert_eq!(
+                (p.email.as_deref(), p.wallet.as_deref()),
+                (Some("a@b.c"), Some("WaLLet111"))
+            );
+        }
         // Without the trigger the upsert covers it, and is idempotent.
         sqlx::query("insert into auth.users (id) values ($1::uuid)")
             .bind(u2)

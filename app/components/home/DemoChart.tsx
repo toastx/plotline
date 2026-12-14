@@ -7,15 +7,17 @@ import { LOGOS } from '@/lib/logos';
 
 type Token = { sym: string; seed: number; end: number; vol: number; jump: number; base: number };
 type Dataset = { title: string; subtitle: string; start: [year: number, month: number, day: number]; days: number; note?: { day: number; label: string }; tokens: Token[] };
-export type DatasetKey = 'bonk-wif' | 'popcat' | 'bonk-sol';
+export type DatasetKey = 'bonk-wif' | 'popcat' | 'tslax' | 'bonk-wif-sol';
 
 
 // Mock data only: the home page never calls the API
 const DATASETS: Record<DatasetKey, Dataset> = {
     'bonk-wif': { title: 'BONK vs WIF', subtitle: 'since Oct 3', start: [2026, 9, 3], days: 63, note: { day: 34, label: 'Coinbase listing' },
         tokens: [{ sym: 'BONK', seed: 7, end: 227, vol: 15, jump: 34, base: 0.0000214 }, { sym: 'WIF', seed: 12, end: 38, vol: 11, jump: 30, base: 1.384 }] },
-    'bonk-sol': { title: 'BONK vs SOL', subtitle: 'last 90 days', start: [2026, 8, 6], days: 90,
-        tokens: [{ sym: 'BONK', seed: 21, end: 84, vol: 10, jump: 50, base: 0.0000381 }, { sym: 'SOL', seed: 4, end: 21, vol: 6, jump: 60, base: 197 }] },
+    'bonk-wif-sol': { title: 'BONK vs WIF vs SOL', subtitle: 'last 90 days', start: [2026, 8, 6], days: 90,
+        tokens: [{ sym: 'BONK', seed: 21, end: 84, vol: 10, jump: 50, base: 0.0000381 }, { sym: 'WIF', seed: 12, end: 38, vol: 8, jump: 45, base: 1.384 }, { sym: 'SOL', seed: 4, end: 21, vol: 6, jump: 60, base: 197 }] },
+    tslax: { title: 'TSLAx', subtitle: 'since October', start: [2026, 9, 1], days: 74,
+        tokens: [{ sym: 'TSLAx', seed: 17, end: 26, vol: 5, jump: 70, base: 412 }] },
     popcat: { title: 'POPCAT', subtitle: 'last 90 days', start: [2026, 8, 6], days: 90,
         tokens: [{ sym: 'POPCAT', seed: 29, end: 142, vol: 14, jump: 55, base: 0.52 }] },
 };

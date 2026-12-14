@@ -1,5 +1,6 @@
 "use client";
 
+import { Calendar } from 'lucide-react';
 import { fmtDay } from '@/lib/charts/model';
 import type { ChartSpec } from '@plotline/types';
 import { SegmentedControl } from '@/components/ui/forms';
@@ -24,7 +25,7 @@ export default function RangeControl({ spec, edit, open, setOpen }: { spec: Char
     return (
         // The chart card is dark or light with the chart, so the control takes its theme
         <div ref={ref} className="bld-range-ctl" data-theme={spec.theme.mode} style={{ position: 'relative' }}>
-            <SegmentedControl<Pick> size="sm" value={value} onChange={choose} options={[...QUICK.map(q => ({ value: q.key, label: q.label })), { value: 'custom', label: value === 'custom' ? rangeLabel(spec.range, fmtDay) : 'Custom' }]} />
+            <SegmentedControl<Pick> size="sm" value={value} onChange={choose} options={[...QUICK.map(q => ({ value: q.key, label: q.label })), { value: 'custom', label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Calendar size={14} />{value === 'custom' ? rangeLabel(spec.range, fmtDay) : 'Custom'}</span> }]} />
             {open === 'rangeTop' && <div style={{ position: 'absolute', top: 40, right: 0, zIndex: 20 }}><RangeMenu spec={spec} edit={edit} onClose={() => setOpen(null)} /></div>}
         </div>
     );

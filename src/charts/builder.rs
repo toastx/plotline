@@ -197,7 +197,7 @@ mod tests {
         let t = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
         let spec = ChartSpec {
             v: 1,
-            variant: Variant::Heat,
+            variant: Variant::Report,
             title: "t".into(),
             series: vec![SeriesSpec::Coin {
                 id: "bonk".into(),
@@ -302,7 +302,7 @@ mod tests {
         let now = Utc::now();
         let spec = ChartSpec {
             v: 1,
-            variant: Variant::Heat,
+            variant: Variant::Report,
             title: "t".into(),
             series: vec![
                 SeriesSpec::Coin {

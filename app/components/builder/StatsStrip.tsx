@@ -30,7 +30,7 @@ export default function StatsStrip({ state, seriesCount, panes, onTogglePane, on
                 <span><ChartColumn size={12} />Stats you can add</span>
                 <span className="bld-stats-hint"><MousePointerClick size={12} />Click a stat to add it to your chart</span>
             </div>
-            <div className="bld-stats" style={{ '--cols': tiles?.length ?? 3 } as CSSProperties}>
+            <div className="bld-stats" style={{ '--cols': tiles?.length ?? 4 } as CSSProperties}>
                 {tiles ? tiles.map(t => {
                     const inChart = panes.includes(t.key);
                     const isHover = hovered === t.key;
@@ -84,7 +84,7 @@ export default function StatsStrip({ state, seriesCount, panes, onTogglePane, on
                             {isHover && <span className="bld-stat-tip">{t.info}</span>}
                         </div>
                     );
-                }) : [0, 1, 2].map(i => (
+                }) : [0, 1, 2, 3].map(i => (
                     <div key={i} className="bld-stat" aria-hidden="true">
                         <i className="bld-bone" style={{ width: '45%', height: 16 }} />
                         {Array.from({ length: seriesCount }, (_, r) => <i key={r} className="bld-bone" style={{ height: 24 }} />)}

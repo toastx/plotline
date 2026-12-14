@@ -1,111 +1,65 @@
 # plotline
 
-Type a sentence, get a live annotated price chart, share it as a link, image, Markdown or embed.
+Type a sentence, get a live annotated price chart, and share it as a link, image, Markdown, or embed.
 
 > "BONK vs WIF since Oct 3, mark the Coinbase listing"
 
-Built for the CoinGecko × Superteam **Long Tail** hackathon (Analytics track). All market data comes from the CoinGecko API (Analyst plan): Solana tokens via GeckoTerminal onchain OHLCV, CEX coins, xStocks, gold/silver and forex.
+![Plotline landing](docs/screenshots/landing.png)
 
-## Features
+Built for the CoinGecko × Superteam **Long Tail** hackathon (Analytics track). Market data comes from CoinGecko across Solana onchain tokens, CEX coins, xStocks, gold/silver, and forex.
 
-| Where | What |
+## What you can do
+
+- **Prompt → chart**: Describe assets, timeframes, and events in plain English (LLM-parsed with a keyword fallback). Up to 3 series on one chart.
+- **Edit visually**: Swap or add tokens, switch ranges (`7D`, `1M`, `3M`, `1Y`, custom), pick a chart style (`heat`, `hairline`, `report`, `layers`, `curve`, `bench`) and theme (`dark`, `light`, `ink`, `orange`), edit titles and notes inline, or click any stat tile to add volume, holders, transactions, or market cap panes inside the chart.
+
+![Plotline builder](docs/screenshots/builder.png)
+
+- **Annotate**: Click on the chart to drop a note or pick from suggested highs, lows, and big moves.
+
+![Plotline annotations](docs/screenshots/annotations.png)
+
+- **Share with receipts**: Creating a link can lock the price on the server at the moment you share so calls can't be backdated. Share directly to X, Substack, Ghost, beehiiv, Notion, Discord, Telegram, Medium, GitHub, Obsidian, Reddit, or Farcaster, or copy the link, PNG image, or Markdown.
+
+![Plotline share](docs/screenshots/share.png)
+
+## Routes
+
+| Route | Purpose |
 |---|---|
-| `/` landing | Live price cards (crypto, xStocks, ETF, gold/silver, forex), refreshed every 30 s. A sentence box takes you into the builder. |
-| `/` builder | Sentence → chart via an LLM (Groq or Gemini, any OpenAI-compatible endpoint), with a keyword parser as fallback. Unknown names get "Did you mean" candidates, with typo repair. Up to 3 series. Chips edit the spec without retyping: tokens (search, swap, add), range (7D / 1M / 3M / 1Y / custom), style (`heat` / `hairline` / `report` / `layers` / `curve` / `bench`, 16:9 / 4:3 / 1:1), theme (dark / light / ink / orange, candles, per-series colour and line), annotations (auto-suggested highs/lows/big moves, or click the chart), anchor ("shared"/"published" price line), Solana wallet trades overlay with PnL, a note beside the chart, and a stats strip (volume, market cap, holders, txns). The title is editable in place. |
-| Chart | Canvas chart with wheel zoom, drag pan, crosshair tooltip, range tabs and a PNG download. |
-| Share | **Create link** (needs sign-in; free plan 5/day). "Remember today's price" freezes the price server-side at creation, so a call can't be backdated. Then: Post on X, Link, Image (PNG), Markdown, Embed (iframe). |
-| `/c/[id]` | Share page with Open Graph / X card (`summary_large_image`) and the live chart. |
-| `/e/[id]` | Bare iframe embed (`frame-ancestors *`, transparent background). |
-| `/api/render/[id]` | `?size=card\|icon\|embed&format=png\|svg`: the same chart as an SVG rendered to PNG with resvg, CDN-cacheable. |
-| `/charts` | My charts (signed in). |
-| Login | X, Google or Sign in with Solana (Phantom / Backpack) via Supabase Auth. Viewing, embedding and previewing never need an account. |
+| `/` | Landing page and chart builder |
+| `/c/[id]` | Live share page with Open Graph / X card preview |
+| `/e/[id]` | Bare iframe embed (`transparent` background) |
+| `/api/render/[id]` | Static SVG / PNG card renderer (`?size=card\|icon\|embed&format=png\|svg`) |
+| `/charts` | Saved charts for signed-in users |
 
-Not in this build: x402 agent endpoint, Solana Blink, Solana Pay plans.
+## Run locally
 
-## Run it
-
-Needs: Rust (stable, edition 2024), Node 24, a CoinGecko API key (Analyst or above: the onchain and `ohlc/range` endpoints are paid).
+Needs Rust (stable) and Node 24, plus a CoinGecko API key.
 
 ```bash
-# 1. Rust API, http://localhost:8080
-cp .env.example .env            # set COINGECKO_API_KEY and INTERNAL_API_KEY (any shared secret)
+# 1. Rust API (http://localhost:8080)
+cp .env.example .env            # set COINGECKO_API_KEY and INTERNAL_API_KEY
 cargo run
 
-# 2. Web app, http://localhost:3000 (second terminal)
+# 2. Web app (http://localhost:3000)
 cd app
-cp .env.example .env.local      # set INTERNAL_API_KEY to the same value as in ../.env
-npm install
-npm run dev
+cp .env.example .env.local      # set INTERNAL_API_KEY to match ../.env
+npm install && npm run dev
 ```
 
-That alone gives you the landing page with live prices, previews, the builder and the built-in charts below. The rest is optional and turns features on:
+Optional integrations in `.env` / `app/.env.local`:
+- `DATABASE_URL` (Supabase Postgres, run `cargo run -- migrate` once) for saving `/c/...` links and `/charts`.
+- `SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` for X, Google, and Solana wallet login.
+- `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` for LLM prompt parsing (falls back to keyword parsing when unset).
 
-| Set in | Variables | Turns on |
-|---|---|---|
-| `.env` | `DATABASE_URL` (Supabase Postgres, session pooler or direct, port 5432), then `cargo run -- migrate` once | saving charts (`/c/…` links), My charts, the daily quota, the 30 s background price refresh and the logo cache |
-| `.env` + `app/.env.local` | `SUPABASE_URL` · `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | real login (see [Supabase setup](#supabase-setup)) |
-| `.env` | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` | LLM parsing and annotations (otherwise the keyword parser runs) |
-| `.env` + `app/.env.local` | `AUTH_DEV_USER_ID` (a uuid in `auth.users`) · `NEXT_PUBLIC_DEV_AUTH=1` | local "signed in" without OAuth (debug builds only; the browser sends `Bearer dev`) |
+## Architecture & tests
 
-Every variable is documented in `.env.example` and `app/.env.example`.
-
-### Try it without a database
-
-These chart ids are built into the API:
-
-- http://localhost:3000/c/demo, the share page
-- http://localhost:3000/e/demo, the embed
-- http://localhost:3000/api/render/demo?size=card, the PNG card
-- `demo-wallet`, the same views with a wallet trades overlay
-
-Or type `BONK vs WIF since October` on http://localhost:3000.
-
-## Tests
+- `src/` — Rust (`axum`) API owning CoinGecko requests, prompt parsing, chart data building, and Postgres storage.
+- `app/` — Next.js frontend owning the interactive canvas chart, builder UI, and SVG→PNG card rendering.
 
 ```bash
-cargo test                      # API unit + route tests (no network)
-scripts/test-db.sh              # DB integration tests in a throwaway postgres:16 container (needs Docker)
-cd app && npm test              # vitest: chart model, layout, spec editing, client
+cargo test                      # API unit + route tests
+cd app && npm test              # Frontend unit tests (vitest)
 cd app && npx tsc --noEmit && npx eslint . && npm run build
 ```
-
-CI (`.github/workflows/ci.yml`) runs the same checks, plus `cargo fmt --check` and `cargo clippy -D warnings`.
-
-## How it fits together
-
-```
-browser ──► Next.js (app/) ── pages, canvas chart, SVG→PNG cards
-   │              │ X-Internal-Key (server only)
-   │              ▼
-   └────────► Rust API (src/, axum) ──► CoinGecko · LLM · Supabase Postgres
-     preview, search, create (Supabase JWT or anonymous + per-IP limit)
-```
-
-- **Rust owns all state and every external call.** The web app never talks to CoinGecko or the database. Share pages, embeds and images fetch from the API's internal routes on the server.
-- **Next owns everything visual.** The canvas chart is used on the builder, share page and embed, and the static SVG renderer for the PNG cards; both use one geometry module (`app/lib/charts/`).
-- **One source of truth for types.** Rust structs in `src/types/mod.rs` generate `app/lib/types.ts` (`cargo test export_types -- --ignored`).
-
-| Path | |
-|---|---|
-| `src/api/` | routes, preview (prompt → spec), LLM + keyword parser, stats, live prices, CoinGecko client / resolver / wallet |
-| `src/charts/` | spec validation, data building, chart handlers, logos |
-| `src/auth/` | Supabase JWT (JWKS) gates, client IP + rate-limit buckets |
-| `supabase/migrations/` | schema, applied with `cargo run -- migrate` |
-| `app/app/` | Next routes (`/`, `/c/[id]`, `/e/[id]`, `/charts`, `/api/render/[id]`, `/auth/callback`) |
-| `app/lib/charts/` | chart model, shared geometry, SVG renderer, layout |
-| `app/components/dashboard/` | the canvas chart (`MultiLayerCanvas`) and its pan/zoom hook |
-| `app/components/builder/` | builder page: spec chips, annotations drawer, stats, share sheet |
-
-Request and response types for every route are in `app/lib/types.ts`; errors share one envelope, `{ "error": { "code", "message", "req_id" } }`.
-
-## Supabase setup
-
-Done once, in the Supabase dashboard:
-
-1. **Project Settings > API**: copy the Project URL and the anon key into `app/.env.local` (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`), and the URL into `.env` as `SUPABASE_URL`.
-2. **Authentication > URL Configuration**: Site URL `http://localhost:3000`, redirect URL `http://localhost:3000/auth/callback` (plus your production origin).
-3. **Providers > Google**: enable; the Google OAuth client's redirect URI is `https://<project-ref>.supabase.co/auth/v1/callback`.
-4. **Providers > X / Twitter (OAuth 2.0)**: enable the OAuth 2.0 provider (`x`), not the legacy one; same callback URL.
-5. **Providers > Web3 Wallet**: turn on Solana.
-6. **Authentication > JWT Keys**: use asymmetric keys (ES256 or RS256). The API verifies tokens against the JWKS and rejects HS256.
-7. Remove `NEXT_PUBLIC_DEV_AUTH` from `app/.env.local` and restart `npm run dev`.

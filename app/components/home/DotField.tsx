@@ -3,17 +3,20 @@
 import { useEffect, useRef } from 'react';
 import { prefersReducedMotion } from './fx';
 
-/** Shape of the price line (fractions of the canvas) and of the soft mask that keeps it quiet behind the headline. */
-type Field = { y0: number; rise: number; maskY: number; maskW: number; maskH: number; endU: number };
+/** The line (fractions of the canvas): a rising price curve with a live end, or a calm sine wave across the whole width (`freq` in cycles). */
+type Line = { y0: number } & ({ shape: 'rise'; rise: number } | { shape: 'sine'; amp: number; freq: number });
+/** Where the line stops, and the soft mask that keeps it quiet behind the headline. */
+type Field = Line & { maskY: number; maskW: number; maskH: number; endU: number };
 
-export const HERO_FIELD: Field = { y0: 0.7, rise: 0.46, maskY: 0.3, maskW: 0.5, maskH: 0.24, endU: 0.95 };
-export const CLOSE_FIELD: Field = { y0: 0.82, rise: 0.5, maskY: 0.42, maskW: 0.42, maskH: 0.3, endU: 0.86 };
+export const HERO_FIELD: Field = { shape: 'rise', y0: 0.7, rise: 0.46, maskY: 0.3, maskW: 0.5, maskH: 0.24, endU: 0.95 };
+export const CLOSE_FIELD: Field = { shape: 'rise', y0: 0.82, rise: 0.5, maskY: 0.42, maskW: 0.42, maskH: 0.3, endU: 0.86 };
+export const NEW_CHAT_FIELD: Field = { shape: 'sine', y0: 0.68, amp: 0.07, freq: 1.5, maskY: 0.5, maskW: 0.38, maskH: 0.3, endU: 1 };
 
 const GAP = 14;
 const LEVELS = 8;
 const TAU = Math.PI * 2;
 
-/** Halftone backdrop: a price line drawn as a dot matrix. Dots swell along the line and its area, and near the pointer. */
+/** Halftone backdrop: a line drawn as a dot matrix. Dots swell along the line and its area, and near the pointer. */
 export default function DotField({ field, className }: { field: Field; className?: string }) {
     const ref = useRef<HTMLCanvasElement>(null);
     useEffect(() => {
@@ -27,6 +30,7 @@ export default function DotField({ field, className }: { field: Field; className
 
         const line = (x: number, t: number) => {
             const u = x / W;
+            if (field.shape === 'sine') return H * (field.y0 + field.amp * Math.sin(u * field.freq * TAU - t * 0.25));
             return H * (field.y0 - field.rise / (1 + Math.exp(-(u - 0.55) * 6.5))) + H * (0.03 * Math.sin(u * 8 + t * 0.5) + 0.018 * Math.sin(u * 21 - t * 0.8) + 0.01 * Math.sin(u * 43 + t * 1.2));
         };
         const paint = (dots: number[], fill: string) => {
@@ -51,7 +55,7 @@ export default function DotField({ field, className }: { field: Field; className
                     if (col > endCol) { ink.push(x, y, 0.9); continue; }
                     const d = Math.abs(y - lineY);
                     let k = d < band ? (1 - d / band) ** 1.8 : 0;
-                    if (y > lineY) k = Math.max(k, 0.16 * (1 - (y - lineY) / (H * 0.55)));
+                    if (field.shape === 'rise' && y > lineY) k = Math.max(k, 0.16 * (1 - (y - lineY) / (H * 0.55)));
                     const m = ((x - cx) / mw) ** 2 + ((y - cy) / mh) ** 2;
                     if (m < 1) k *= 0.15 + 0.85 * m;
                     const dm = Math.hypot(x - mx, y - my), boost = dm < 150 ? 1 - dm / 150 : 0;
@@ -62,7 +66,7 @@ export default function DotField({ field, className }: { field: Field; className
             paint(ink, 'rgba(39,24,126,.08)');
             blue.forEach((level, i) => paint(level, `rgba(117,139,253,${(0.35 + (0.65 * i) / (LEVELS - 1)).toFixed(2)})`));
             // The live end of the line, unless the headline mask covers it
-            if (((ex - cx) / mw) ** 2 + ((ey - cy) / (mh * 1.6)) ** 2 < 1.3) return;
+            if (field.shape === 'sine' || ((ex - cx) / mw) ** 2 + ((ey - cy) / (mh * 1.6)) ** 2 < 1.3) return;
             if (!calm) {
                 const p = (t % 2.2) / 2.2;
                 ctx.strokeStyle = `rgba(95,119,245,${(0.55 * (1 - p)).toFixed(3)})`;
