@@ -1,5 +1,9 @@
 // Spec editing helpers shared by the builder chips: dates, limits mirrored from the Rust validation, series identity.
-import type { ChartSpec, SeriesSpec, TokenResult } from '@plotline/types';
+import type { ChartSpec, SeriesSpec, ThemeMode, TokenResult, Variant } from '@plotline/types';
+
+// `satisfies` fails to compile when a variant or theme is added to the generated types and not named here
+export const VARIANT_NAMES = { heat: 'Heat', hairline: 'Hairline', report: 'Report', layers: 'Layers', curve: 'Curve', bench: 'Bench' } satisfies Record<Variant, string>;
+export const THEME_NAMES = { dark: 'Dark', light: 'Light', ink: 'Ink', orange: 'Orange' } satisfies Record<ThemeMode, string>;
 
 export const MAX_SERIES = 3;
 export const MAX_ANNOTATIONS = 20;

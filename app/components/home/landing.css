@@ -113,10 +113,13 @@
 .h3-bar { position: relative; width: 120px; height: 2px; border-radius: 2px; background: rgba(39, 24, 126, .14); overflow: hidden; }
 .h3-bar span { position: absolute; inset: 0; background: var(--text-primary); transform-origin: 0 50%; transform: scaleX(0); }
 .h3-strip { display: flex; gap: 20px; width: max-content; padding: 4px 4px 12px; will-change: transform; }
-.h3-look { flex: 0 0 340px; height: 300px; box-sizing: border-box; border: 1px solid; border-radius: 24px; padding: 24px; display: flex; flex-direction: column; gap: 12px; transition: box-shadow var(--dur-state) var(--ease-state); }
-.h3-look:hover { box-shadow: var(--glow-hover); }
-.h3-look-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.h3-look-big { font: 400 36px/1 var(--font-sans); letter-spacing: -1px; font-variant-numeric: tabular-nums; }
+.h3-look { flex: 0 0 min(400px, 82vw); margin: 0; display: flex; flex-direction: column; gap: 12px; }
+.h3-look-card { border-radius: 16px; overflow: hidden; line-height: 0; transition: box-shadow var(--dur-state) var(--ease-state); }
+.h3-look:hover .h3-look-card { box-shadow: var(--glow-hover); }
+/* The renderer names Plus Jakarta Sans; the page's own font variable holds the loaded file */
+.h3-look svg { display: block; width: 100%; height: auto; }
+.h3-look svg text { font-family: var(--font-jakarta), 'Plus Jakarta Sans', sans-serif !important; }
+.h3-look svg text[style*="Mono"] { font-family: var(--font-geist-mono), monospace !important; }
 
 /* closing CTA and footer */
 .h3-cta { position: relative; overflow: hidden; border-radius: 32px; background: var(--indigo-ink); color: #FFFFFF; min-height: 440px; display: flex; align-items: flex-end; }

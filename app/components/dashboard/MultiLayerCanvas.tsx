@@ -4,14 +4,15 @@
 import Image from 'next/image';
 import { AlignLeft, ChartSpline, Download, Pencil, Sparkles, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import type { ChartData, ChartSpec } from '@plotline/types';
-import { assertNever, buildModel, fmtDay, fmtPct, fmtPrice, fmtSignedUsd, nearest, partsText, timeTicks } from '@/lib/charts/model';
+import type { ChartData, ChartSpec, View } from '@plotline/types';
+import { assertNever, buildModel, fmtDay, fmtPct, fmtPrice, fmtSignedUsd, partsText, timeTicks } from '@/lib/charts/model';
 import {
-    PAD, anchorLevel, candleGeometry, fmtHoverDate, geometry, hoverAt, isSeriesVariant, lineRefs, maxPoints, overlays, pctOf, priceTicks, rangeFrom,
-    seriesFill, seriesPaths, seriesStroke, thinLine, tooltipPos, visibleRanges, windowLines,
+    PAD, anchorLevel, anchorPill, candleGeometry, eventPills, fmtHoverDate, geometry, hoverAt, isSeriesVariant, lineRefs, maxPoints, overlays, priceTicks, rangeFrom,
+    HEAT_FILL, heatSplit, seriesFill, seriesPaths, seriesStroke, thinLine, tooltipPos, visibleRanges, windowLines,
 } from '@/lib/charts/plotline';
+import CoingeckoCredit from '@/components/charts/CoingeckoCredit';
 import { CARD_W, RATIO } from '@/lib/charts/layout';
-import { MAX_ASIDE, MAX_TEXT } from '@/lib/spec-edit';
+import { MAX_ASIDE, MAX_TEXT, iso } from '@/lib/spec-edit';
 import '@/components/charts/plotline.css';
 import { kit } from './canvasKit';
 import { fitY, useCanvasView, type Frame } from './useCanvasView';
@@ -36,6 +37,8 @@ type PlotlineChartProps = {
     showToolbar?: boolean;
     /** Extra controls at the start of the toolbar (the builder puts the spec's range control here). */
     toolbarLead?: ReactNode;
+    /** Optional content rendered below the plot inside the chart card (e.g. stat panes). */
+    belowPlot?: ReactNode;
     /** Makes the title editable in place (a pencil beside it). */
     onTitleChange?: (title: string) => void;
     /** Makes the note line under the title editable ("Add a note, thesis or context"). */
@@ -47,8 +50,12 @@ type PlotlineChartProps = {
     showReadouts?: boolean;
     /** No background and no border, to sit on any page. */
     transparent?: boolean;
-    /** Width cap of the card (default `CARD_W`). */
-    maxWidth?: number;
+    /** Makes the CoinGecko credit a link: `_top` leaves an iframe (the embed), `_blank` opens a tab. Plain text without it (the builder). */
+    creditTarget?: '_blank' | '_top';
+    /** Filled with a function that reads the view as it is now (visible window and focused series) as a `spec.view`, `undefined` for the default one. */
+    viewRef?: { current: (() => View | undefined) | null };
+    /** Width cap of the card (default `CARD_W`; `'none'` lets the parent size it). */
+    maxWidth?: number | string;
 };
 
 /** An annotation as the chart knows it: its text and the candle time it sits on. */
@@ -59,16 +66,18 @@ const mix = (c: string, pct: number) => `color-mix(in srgb, ${c} ${pct}%, transp
 
 export default function MultiLayerCanvas({
     spec, data, wordmark = false, tag, subtitle: subtitleProp, showTitle = true, onPlotClick, onNoteClick, onTitleChange, onAsideChange, hoverHint, animateIn = false,
-    showToolbar = true, toolbarLead, chartId, showReadouts = true, transparent = false, maxWidth = CARD_W,
+    showToolbar = true, toolbarLead, belowPlot, chartId, showReadouts = true, transparent = false, creditTarget, viewRef, maxWidth = CARD_W,
 }: PlotlineChartProps) {
     const m = useMemo(() => buildModel(spec, data), [spec, data]);
     const ranges = useMemo(() => visibleRanges(m), [m]);
-    const [range, setRange] = useState('ALL');
+    // A shared chart starts in the window and on the series the sharer was looking at (`spec.view`), which the tab strip shows as no tab
+    const viewFrom = spec.view?.from ? Date.parse(spec.view.from) / 1000 : undefined, viewTo = spec.view?.to ? Date.parse(spec.view.to) / 1000 : undefined;
+    const [range, setRange] = useState(viewFrom === undefined ? 'ALL' : 'VIEW');
     const [titleEdit, setTitleEdit] = useState<string | null>(null);   // the title as it was when editing began, to restore if it is left empty
-    const from = rangeFrom(m, range), to = m.t1;
+    const from = range === 'VIEW' && viewFrom !== undefined ? Math.max(m.t0, viewFrom) : rangeFrom(m, range), to = m.t1;
     const lines = useMemo(() => windowLines(m, from), [m, from]);   // % values are fixed per range tab; zoom and pan never rebase them
     const u0 = (from - m.t0) / m.dt;
-    const [focus, setFocus] = useState(0);
+    const [focus, setFocus] = useState(spec.view?.focus ?? 0);
     const activeIdx = focus < lines.length ? focus : 0;
     const activeLine = lines[activeIdx] ?? lines[0];
     const drawOrder = useMemo(() => [...lines.keys()].filter(i => i !== activeIdx).reverse().concat(activeIdx), [lines, activeIdx]);
@@ -79,8 +88,10 @@ export default function MultiLayerCanvas({
     const yRange = useRef({ min: 0, max: 1, ready: false });
     const pills = useRef<{ x: number; y: number; w: number; note: Note }[]>([]);   // where this frame's annotation pills are, for clicks
     const born = useRef(-Infinity);
-    const { plotRef, canvasRef, bind, zoomed, kick, fit } = useCanvasView({
-        m, u0, plotX: W => [PAD.l, W - PAD.r], plotY: H => [PAD.t, H - PAD.b, H - PAD.b],
+    const start = viewFrom !== undefined || viewTo !== undefined
+        ? { from: ((viewFrom ?? m.t0) - m.t0) / m.dt, to: viewTo === undefined ? (m.t1 - m.t0) / m.dt : (viewTo - m.t0) / m.dt } : undefined;
+    const { plotRef, canvasRef, bind, zoomed, kick, fit, window: visible } = useCanvasView({
+        m, u0, start, plotX: W => [PAD.l, W - PAD.r], plotY: H => [PAD.t, H - PAD.b, H - PAD.b],
         onClick: onPlotClick || onNoteClick ? (t, x, y) => {
             const hit = pills.current.find(p => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + 24);
             if (hit && onNoteClick) onNoteClick(hit.note); else onPlotClick?.(t);
@@ -96,8 +107,18 @@ export default function MultiLayerCanvas({
 
     useEffect(() => {
         yRange.current.ready = false;
-        setRange('ALL');
-    }, [m]);
+        setRange(viewFrom === undefined ? 'ALL' : 'VIEW');
+    }, [m, viewFrom]);
+    useEffect(() => {
+        if (!viewRef) return;
+        viewRef.current = () => {
+            const { a, b } = visible(), eps = m.dt / 2, view: View = {};
+            if (a > m.t0 + eps) view.from = iso(a * 1000);
+            if (b < m.t1 - eps) view.to = iso(b * 1000);   // a window ending at the live edge keeps following it
+            if (activeIdx > 0) view.focus = activeIdx;
+            return Object.keys(view).length ? view : undefined;
+        };
+    });
     useEffect(() => {
         born.current = animateIn ? performance.now() : -Infinity;
         kick();
@@ -126,20 +147,13 @@ export default function MultiLayerCanvas({
         const eps = (hi - lo) * 1e-3, settling = Math.abs(lo - y.min) > eps || Math.abs(hi - y.max) > eps;
         const manual = yAdj.s !== 1 || yAdj.d !== 0;   // the user scaled or scrolled y: it overrides the auto range
         const g = geometry(vis, a, b, W, H, [y.min, y.max], activeIdx, manual ? fitY(y.min, y.max, yAdj) : undefined);
-        const paths = seriesPaths(vis, g, variant);
+        const { thr, off } = heatSplit(m, lines, g, activeIdx);
+        const paths = seriesPaths(vis, g, variant, variant === 'heat' ? thr : undefined);   // heat fills out to the split, the others to the plot bottom
         const lastT = lines[0].t[lines[0].t.length - 1];
         const pillFont = `500 12px ${css('--font-sans')}`;
         const o = overlays({ ...m, anchor: m.anchor && inView(m.anchor.t) ? m.anchor : undefined, events: [], trades: m.trades.filter(e => inView(e.t)) }, lines, g);
-        // Annotation pills, each its own, stacked in rows (top to bottom) where they would overlap; the anchor's pill holds the first spot of the top row
-        const taken: number[][][] = [];
-        if (o.anchor) { const aw = width(o.anchor.label, pillFont) + 20, al = o.anchor.flip ? o.anchor.labelX - aw : o.anchor.labelX; taken[0] = [[al, al + aw]]; }
-        const l0 = lines[0], notes = m.events.filter(e => inView(e.t) && e.t >= l0.t[0]).map(e => {
-            const w = width(e.label, pillFont) + 32, ex = g.x(e.t), left = Math.min(Math.max(ex - w / 2, g.l), g.r - w);
-            let row = 0;
-            while (taken[row]?.some(([l, r]) => left < r + 6 && left + w > l - 6)) row++;
-            (taken[row] ??= []).push([left, left + w]);
-            return { e, ex, ey: g.y(l0.pct[nearest(l0.t, e.t)]), left, w, y: 4 + row * 28 };
-        }).filter(n => n.y <= 4 + 3 * 28);   // four rows at most
+        const textW = (t: string) => width(t, pillFont), ap = o.anchor && anchorPill(o.anchor, textW);
+        const notes = eventPills(m, lines[0], g, ap, inView, textW);
         pills.current = [];
 
         const ht = dragging ? null : ptr !== null ? at(ptr) : null;
@@ -147,6 +161,7 @@ export default function MultiLayerCanvas({
 
         const hair = css('--border-hairline'), dim = css('--text-tertiary'), bg = css('--bg-canvas'), ink = css('--text-primary');
         const pos = css('--positive'), neg = css('--negative'), surf = css('--surface-3');
+        const hl = css('--accent-highlight'), onHl = css('--on-accent-highlight'), accentFill = css('--accent-fill');   // the shared pill: orange on ink, indigo on the orange theme
         const sans = css('--font-sans'), mono = css('--font-mono');
         const level = anchorLevel(m, lines);
         // A date about every 70px of the visible window (not geometry's coarser ~90px ones)
@@ -155,8 +170,6 @@ export default function MultiLayerCanvas({
         const colors = lines.map(l => col(l.color)), main = colors[activeIdx];
         const w = variant === 'report' ? 2.75 : variant === 'heat' ? 2.25 : 2.5;
         const heat = variant === 'heat';
-        const thr = g.y(activeIdx === 0 && m.anchor ? pctOf(lines[0], m.anchor.price) : 0);   // the anchor is priced on the first series; the others split at their range start
-        const off = Math.max(0, Math.min(1, (thr - g.top) / (g.bottom - g.top)));
 
         ctx.clearRect(0, 0, W, H);
         ctx.save();
@@ -170,8 +183,8 @@ export default function MultiLayerCanvas({
             seg(g.l, g.bottom, g.r, g.bottom, hair);
             xTicks.forEach(x => seg(x.left, g.top, x.left, g.bottom, hair, [3, 3]));
         }
-        if (variant !== 'hairline' && variant !== 'steps') yTicks.forEach(y => seg(g.l, y.top, g.r, y.top, hair, [2, 4]));
-        if (variant !== 'steps') seg(g.l, g.zeroY, g.r, g.zeroY, dim, [2, 4], 0.35);
+        if (variant !== 'hairline' && variant !== 'curve') yTicks.forEach(y => seg(g.l, y.top, g.r, y.top, hair, [2, 4]));
+        if (variant !== 'curve') seg(g.l, g.zeroY, g.r, g.zeroY, dim, [2, 4], 0.35);
 
         ctx.save();
         ctx.beginPath(); ctx.rect(g.l, manual ? g.top : 0, g.r - g.l, manual ? g.bottom - g.top : H); ctx.clip();
@@ -181,10 +194,9 @@ export default function MultiLayerCanvas({
             g.stems.forEach(s => seg(s.x, s.y, s.x, g.bottom, h ? main : shade, [], h ? (s.t >= h.t ? 0.38 : 0.14) : 1, 1.5));
         } else if (heat) {
             // Green above the called price (range start without one), amber to red below, hard stop at the reference
-            shade.addColorStop(0, mix(pos, 22)); shade.addColorStop(off, mix(pos, 6)); shade.addColorStop(off, mix(neg, 5)); shade.addColorStop(1, mix(neg, 16));
-            const { t } = vis[activeIdx], area = new Path2D(g.paths[activeIdx]), first = t[0], last = t[t.length - 1];
-            area.lineTo(g.x(last), thr); area.lineTo(g.x(first), thr); area.closePath();
-            ctx.fillStyle = shade; ctx.fill(area);
+            shade.addColorStop(0, mix(pos, HEAT_FILL.posTop * 100)); shade.addColorStop(off, mix(pos, HEAT_FILL.posSplit * 100));
+            shade.addColorStop(off, mix(neg, HEAT_FILL.negSplit * 100)); shade.addColorStop(1, mix(neg, HEAT_FILL.negBottom * 100));
+            ctx.fillStyle = shade; ctx.fill(new Path2D(paths[activeIdx].area));
         } else if (isSeriesVariant(variant)) {
             drawOrder.forEach(i => {
                 const f = seriesFill(variant, i === activeIdx, colors[i], ink);
@@ -200,12 +212,12 @@ export default function MultiLayerCanvas({
             shade.addColorStop(0, mix(main, variant === 'report' ? 16 : 26)); shade.addColorStop(1, mix(main, variant === 'report' ? 0 : 2));
             ctx.fillStyle = shade; ctx.fill(new Path2D(g.areaPath));
         }
-        if (o.anchor) seg(o.anchor.x, g.top, o.anchor.x, g.bottom, '#FF8600', [4, 4], 1, 1.5);
-        if (level) seg(g.l, g.y(level.v), g.r, g.y(level.v), '#FF8600', [4, 4], 1, 1);
+        if (o.anchor) seg(o.anchor.x, g.top, o.anchor.x, g.bottom, hl, [4, 4], 1, 1.5);
+        if (level) seg(g.l, g.y(level.v), g.r, g.y(level.v), hl, [4, 4], 1, 1);
         notes.forEach(n => seg(n.ex, n.y + 24, n.ex, n.ey, dim, [1, 3], 0.6));
         if (o.avg) seg(g.l, o.avg.y, g.r, o.avg.y, pos, [6, 4], 0.8);
         const heatStroke = ctx.createLinearGradient(0, g.top, 0, g.bottom);
-        heatStroke.addColorStop(0, pos); heatStroke.addColorStop(off, pos); heatStroke.addColorStop(off, '#FF8600'); heatStroke.addColorStop(1, neg);
+        heatStroke.addColorStop(0, pos); heatStroke.addColorStop(off, pos); heatStroke.addColorStop(off, hl); heatStroke.addColorStop(1, neg);
         drawOrder.forEach(i => {   // back to front so the focused series sits on top
             const on = i === activeIdx;
             const s = isSeriesVariant(variant)
@@ -241,13 +253,13 @@ export default function MultiLayerCanvas({
         notes.forEach(n => {
             pills.current.push({ x: n.left, y: n.y, w: n.w, note: { label: n.e.label, t: n.e.t } });
             box(n.left, n.y, n.w, 24, 12, surf, hair);
-            dot(n.left + 13, n.y + 12, 3, '#AEB8FE');
+            dot(n.left + 13, n.y + 12, 3, accentFill);
             text(n.e.label, n.left + 22, n.y + 12, pillFont, ink);
         });
         if (o.anchor) {
-            const pw = width(o.anchor.label, pillFont) + 20, x = o.anchor.flip ? o.anchor.labelX - pw : o.anchor.labelX;
-            box(x, 4, pw, 24, 12, '#FF8600');
-            text(o.anchor.label, x + 10, 16, pillFont, '#27187E');
+            const { left: x, w: pw } = anchorPill(o.anchor, textW);
+            box(x, 4, pw, 24, 12, hl);
+            text(o.anchor.label, x + 10, 16, pillFont, onHl);
             const s = o.anchor.since;
             if (s && inView(lastT) && s.y >= g.top && s.y <= g.bottom) {
                 const sw = width(s.text, pillFont) + 20;
@@ -411,8 +423,10 @@ export default function MultiLayerCanvas({
                 </div>
             </div>
 
+            {belowPlot}
+
             <div className="pl-footer">
-                <span className="pl-credit">Data by CoinGecko</span>
+                <CoingeckoCredit mode={spec.theme.mode} target={creditTarget} />
                 {wordmark && <a className="pl-mark" href="/" target="_top"><ChartSpline size={15} color={activeLine.color} />plotline</a>}
             </div>
         </div>

@@ -4,16 +4,15 @@ import { useEffect, useState } from 'react';
 import { LayoutGrid, LogOut } from 'lucide-react';
 import { Button } from '@/components/ui/core';
 import { Popover, SignInPopover, useDismiss } from '@/components/ui/overlays';
-import { UsageMeter } from '@/components/ui/share';
 import type { Account } from '@/lib/account';
 import { useSignIn } from '@/lib/account';
 import { DEV_AUTH, LOGIN_CONFIGURED, signOut } from '@/lib/auth';
 
 const initials = (label?: string) => (label ?? '?').replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?';
 
-/** Header account control: "Sign in" + popover when signed out; usage meter + avatar menu when signed in. */
-export default function AccountMenu({ account, showUsage = true }: { account: Account; showUsage?: boolean }) {
-    const { auth, me, signInOpen, setSignInOpen } = account;
+/** Header account control: "Sign in" + popover when signed out; avatar menu when signed in. */
+export default function AccountMenu({ account }: { account: Account; showUsage?: boolean }) {
+    const { auth, signInOpen, setSignInOpen } = account;
     const [menu, setMenu] = useState(false);
     const { busy, error, choose } = useSignIn();
     const signInRef = useDismiss<HTMLDivElement>(signInOpen, () => setSignInOpen(false));
@@ -24,7 +23,6 @@ export default function AccountMenu({ account, showUsage = true }: { account: Ac
     if (auth.status === 'in') {
         return (
             <div ref={menuRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 12 }}>
-                {me && showUsage && <UsageMeter used={me.usage.charts_today} limit={me.usage.limit} plan={me.plan === 'pro' ? 'Pro' : 'Free'} />}
                 <button type="button" className="ui-avatar" aria-label={`Account: ${auth.label}`} onClick={() => setMenu(!menu)}>{initials(auth.label)}</button>
                 {menu && (
                     <div style={{ position: 'absolute', right: 0, top: 44, zIndex: 30 }}>

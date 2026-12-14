@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { PlotlineApiError, getChart, getChartData } from "@/lib/api";
-import { SIZES, renderPng, renderSvg } from "@/lib/render";
+import { SIZES, inlineImages, renderPng, renderSvg } from "@/lib/render";
 
 const CACHE = "public, s-maxage=3600, stale-while-revalidate=86400";
 
@@ -20,7 +20,7 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/api/render/[id]"
     const reqId = req.headers.get("x-request-id") ?? undefined;
     const [chart, data] = await Promise.all([getChart(id, reqId), getChartData(id, reqId)]);
     const svg = renderSvg(chart.spec, data, { ...SIZES[sizeKey], wordmark: chart.owner_plan === "free" });
-    const body = format === "svg" ? svg : (renderPng(svg) as BodyInit);
+    const body = format === "svg" ? svg : (renderPng(await inlineImages(svg)) as BodyInit);
     return new Response(body, {
       headers: { "Content-Type": format === "svg" ? "image/svg+xml; charset=utf-8" : "image/png", "Cache-Control": CACHE },
     });

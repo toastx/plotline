@@ -7,7 +7,7 @@ import { Button, TokenLogo, type IconType } from './core';
 import './ui.css';
 
 /** Surface-3 container for chip menus, sheets and sign-in. */
-export function Popover({ width = 320, title, onClose, children, padding = 16, style, label }: { width?: number; title?: string; onClose?: () => void; children: ReactNode; padding?: number; style?: CSSProperties; label?: string }) {
+export function Popover({ width = 320, title, onClose, children, padding = 16, style, label }: { width?: number | string; title?: string; onClose?: () => void; children: ReactNode; padding?: number; style?: CSSProperties; label?: string }) {
     return (
         <div role="dialog" aria-label={label ?? title} className="ui-popover" style={{ width, padding, ...style }}>
             {title && (
@@ -87,7 +87,7 @@ export function TokenSearch({ query, onQuery, tokens, selected, max = 3, onSelec
 /** Sign-in options. The chosen method is reported to the caller. */
 export function SignInPopover({ onSelect, busy, error, unavailable }: { onSelect: (m: 'x' | 'google' | 'wallet') => void; busy?: string | null; error?: string | null; unavailable?: boolean }) {
     return (
-        <div role="dialog" aria-label="Sign in" className="ui-popover" style={{ width: 340, padding: 24, gap: 8 }}>
+        <div role="dialog" aria-label="Sign in" className="ui-popover" style={{ width: 'min(340px, calc(100vw - 32px))', padding: 24, gap: 8 }}>
             <span style={{ font: '500 20px/28px var(--font-sans)', letterSpacing: '-0.2px' }}>Sign in to share</span>
             <span style={{ font: '400 14px/20px var(--font-sans)', color: 'var(--text-secondary)', marginBottom: 12 }}>Your chart is ready. Pick a way in.</span>
             {unavailable ? (

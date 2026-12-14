@@ -180,6 +180,7 @@ fn demo_wallet_spec() -> ChartSpec {
         prompt: None,
         aside: None,
         aspect: Default::default(),
+        view: None,
     }
 }
 
@@ -219,6 +220,7 @@ fn demo_spec(now: DateTime<Utc>) -> ChartSpec {
         prompt: None,
         aside: None,
         aspect: Default::default(),
+        view: None,
     }
 }
 
@@ -234,6 +236,7 @@ pub async fn internal_chart(
             spec,
             anchor_price: None,
             owner_plan: Plan::Free,
+            owner_wallet: None,
             created_at: now,
         }));
     }
@@ -243,6 +246,7 @@ pub async fn internal_chart(
         spec: row.spec,
         anchor_price: row.anchor_price,
         owner_plan: row.owner_plan,
+        owner_wallet: row.owner_wallet,
         created_at: row.created_at,
     }))
 }

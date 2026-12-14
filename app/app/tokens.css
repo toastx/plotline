@@ -1,5 +1,5 @@
 /* Plotline design-system tokens (Claude Design "plotline-design-system": tokens/colors, typography, spacing, base).
-   :root is the light theme; put data-theme="dark" on any element to switch its subtree. */
+   :root is the light theme; put data-theme="dark" (or ink, orange) on any element to switch its subtree. */
 :root {
   --platinum: #F1F2F6; --indigo-ink: #27187E; --periwinkle: #AEB8FE; --cornflower: #758BFD; --princeton-orange: #FF8600;
   --lav-100: #E3E6F5; --lav-50: #DFE3FE; --white: #FFFFFF;
@@ -37,6 +37,29 @@
   --focus-halo: rgba(174, 184, 254, 0.3); --focus-line: #AEB8FE;
   --toast-bg: #F1F2F6; --toast-fg: #0E0E11; --ink-fill: #F1F2F6; --on-ink-fill: #0E0E11;
   --chart-grid: rgba(241, 242, 246, 0.08); --chart-area: rgba(117, 139, 253, 0.18); --overlay-scrim: rgba(0, 0, 0, 0.5);
+}
+/* Ink: the dark card with orange ink. Orange: indigo ink on an orange field. The chart card (.pl) takes the same sets. */
+[data-theme="ink"], .pl[data-theme="ink"] {
+  --bg-canvas: #18181C; --bg-tint: #121216; --surface-1: #1F1F24; --surface-2: #26262C; --surface-3: #2E2E35;
+  --border-hairline: rgba(255, 134, 0, 0.2); --border-strong: #FF8600;
+  --text-primary: #FF8600; --text-secondary: #E67E00; --text-tertiary: #D07800;
+  --accent-fill: #FF8600; --on-accent-fill: #18181C; --accent-secondary: #FF8600; --accent-highlight: #FF8600; --on-accent-highlight: #18181C;
+  --accent-ink: #FFA94D; --positive: #4CE0B3; --negative: #FF6B8E;
+  --accent-fill-hover: #FF9A2E; --surface-2-hover: #2E2E35; --ticker-highlight: rgba(255, 134, 0, 0.2);
+  --focus-halo: rgba(255, 134, 0, 0.3); --focus-line: #FF8600;
+  --toast-bg: #FF8600; --toast-fg: #18181C; --ink-fill: #FF8600; --on-ink-fill: #18181C;
+  --chart-grid: rgba(255, 134, 0, 0.1); --chart-area: rgba(255, 134, 0, 0.16); --overlay-scrim: rgba(0, 0, 0, 0.5);
+}
+[data-theme="orange"], .pl[data-theme="orange"] {
+  --bg-canvas: #FF8600; --bg-tint: #F27D00; --surface-1: #FF9A2E; --surface-2: #FFA040; --surface-3: #FFB257;
+  --border-hairline: rgba(39, 24, 126, 0.28); --border-strong: #27187E;
+  --text-primary: #27187E; --text-secondary: #2F2085; --text-tertiary: #35268E;
+  --accent-fill: #27187E; --on-accent-fill: #FF8600; --accent-secondary: #27187E; --accent-highlight: #27187E; --on-accent-highlight: #FF8600;
+  --accent-ink: #27187E; --positive: #05462D; --negative: #760A28;
+  --accent-fill-hover: #3A2A9A; --surface-2-hover: #FFAB59; --ticker-highlight: rgba(39, 24, 126, 0.18);
+  --focus-halo: rgba(39, 24, 126, 0.25); --focus-line: #27187E;
+  --toast-bg: #27187E; --toast-fg: #FF8600; --ink-fill: #27187E; --on-ink-fill: #FF8600;
+  --chart-grid: rgba(39, 24, 126, 0.14); --chart-area: rgba(39, 24, 126, 0.14); --overlay-scrim: rgba(39, 24, 126, 0.4);
 }
 @media (max-width: 767px) {
   :root {

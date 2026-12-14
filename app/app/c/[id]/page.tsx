@@ -32,5 +32,6 @@ export async function generateMetadata({ params, searchParams }: PageProps<"/c/[
 export default async function SharePage({ params }: PageProps<"/c/[id]">) {
   const { id } = await params;
   const [chart, data] = await Promise.all([getChartOnce(id), getChartDataOnce(id)]);
-  return <SharePageView id={id} spec={chart.spec} data={data} wordmark={chart.owner_plan === "free"} />;
+  const verified = chart.owner_wallet !== null && chart.owner_wallet === chart.spec.wallet?.address;
+  return <SharePageView id={id} spec={chart.spec} data={data} wordmark={chart.owner_plan === "free"} verified={verified} />;
 }

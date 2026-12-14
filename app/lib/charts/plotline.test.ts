@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { buildModel } from './model.ts';
-import { anchorLevel, bucket, candleGeometry, geometry, hoverAt, lineRefs, maxPoints, overlays, rangeFrom, resolveSeriesStyles, seriesPaths, stepPath, thinLine, tooltipPos, visibleRanges, windowLines } from './plotline.ts';
+import { anchorLevel, bucket, candleGeometry, geometry, curvePath, eventPills, hoverAt, lineRefs, maxPoints, overlays, rangeFrom, resolveSeriesStyles, seriesPaths, smoothStepPath, thinLine, tooltipPos, visibleRanges, windowLines } from './plotline.ts';
 
 const day = 86400, t0 = Date.UTC(2026, 8, 1) / 1000;
 const candles = (n: number, f: (i: number) => number) => Array.from({ length: n }, (_, i) => [t0 + i * day, f(i), f(i), f(i), f(i), 1] as [number, number, number, number, number, number]);
@@ -66,16 +66,17 @@ test('the shared label sits right of the anchor, flips left at the right edge, a
     assert.equal(b.since, undefined);
 });
 
-test('event pills fall back to the short label, then to a bare pin', () => {
+test('event pills sit in rows from the top, the anchor holds the first spot, and a fifth row is dropped', () => {
     const at = (d: number) => ({ t: t0 + d * day, label: 'Mainnet launch', short: 'Demo' });
+    const w = (s: string) => s.length * 7;   // 98 wide with the padding: ~4 days of the 25px a day
     const far = world({ events: [at(5), at(20)] });
-    assert.deepEqual(overlays(far.m, far.lines, far.g).events.map(e => e.pill?.text), ['Mainnet launch', 'Mainnet launch']);
-    const near = world({ events: [at(8), at(13)] });
-    assert.deepEqual(overlays(near.m, near.lines, near.g).events.map(e => e.pill?.text), ['Mainnet launch', 'Demo']);
-    const stacked = world({ events: [at(8), at(9)] });
-    const ev = overlays(stacked.m, stacked.lines, stacked.g).events;
-    assert.equal(ev[0].pill?.text, 'Mainnet launch');
-    assert.equal(ev[1].pill, undefined);
+    assert.deepEqual(eventPills(far.m, far.lines[0], far.g, undefined, () => true, w).map(p => p.y), [4, 4]);
+    const stacked = world({ events: [at(8), at(9), at(10)] });
+    assert.deepEqual(eventPills(stacked.m, stacked.lines[0], stacked.g, undefined, () => true, w).map(p => p.y), [4, 32, 60]);
+    const anchored = eventPills(stacked.m, stacked.lines[0], stacked.g, { left: stacked.g.x(t0 + 8 * day) - 40, w: 90 }, () => true, w);
+    assert.equal(anchored[0].y, 32);   // the first spot of row 0 is the anchor's
+    const five = world({ events: [at(8), at(8), at(8), at(8), at(8)] });
+    assert.equal(eventPills(five.m, five.lines[0], five.g, undefined, () => true, w).length, 4);
 });
 
 test('wallet trades merge per side within the gap, never across sides, and avg buy is placed', () => {
@@ -183,22 +184,42 @@ test('the kind defaults by series count and the area kind carries the anchor lev
 test('thinLine samples a fixed index grid, so panning never regroups the candles', () => {
     const m = buildModel(spec, data), [l] = windowLines(m, m.t0);
     const a = thinLine(l, t0 + 4 * day, t0 + 24 * day, 5), b = thinLine(l, t0 + 5 * day, t0 + 25 * day, 5);
-        const idx = (x: { t: number[] }) => x.t.map(t => l.t.indexOf(t));
+    const idx = (x: { t: number[] }) => x.t.map(t => l.t.indexOf(t));
     assert.deepEqual(idx(a), [0, 5, 10, 15, 20, 24]);   // multiples of 5, then the last point
     assert.deepEqual(idx(b), [0, 5, 10, 15, 20, 25]);   // panned one candle: the same grid
     assert.deepEqual(a.pct, a.t.map(t => l.pct[l.t.indexOf(t)]));
-    assert.equal(maxPoints('steps', 800), Math.ceil((800 - 52 - 12) / 14));
+    assert.equal(maxPoints('curve', 800), Math.ceil((800 - 52 - 12) / 14));
     assert.equal(maxPoints('heat', 800), 397);
 });
 
-test('stepPath holds each level, then jumps (ease 0) or eases with horizontal tangents', () => {
+test('smoothStepPath holds each level, then eases over the last 30% with horizontal tangents', () => {
     const pts: [number, number][] = [[0, 10], [100, 50], [200, 30]];
-    assert.equal(stepPath(pts, 0), 'M0.0 10.0H100.0C100.0 10.0 100.0 50.0 100.0 50.0H200.0C200.0 50.0 200.0 30.0 200.0 30.0');
-    assert.equal(stepPath(pts, 0.3), 'M0.0 10.0H70.0C85.0 10.0 85.0 50.0 100.0 50.0H170.0C185.0 50.0 185.0 30.0 200.0 30.0');
+    assert.equal(smoothStepPath(pts), 'M0.0 10.0H70.0C85.0 10.0 85.0 50.0 100.0 50.0H170.0C185.0 50.0 185.0 30.0 200.0 30.0');
 });
 
-test('seriesPaths closes each step line down to the plot bottom', () => {
-    const { lines, g } = world({}), [p] = seriesPaths(lines, g, 'steps');
+test('curvePath is monotone: no control point leaves the range of its segment, and a flat run stays flat', () => {
+    const pts: [number, number][] = [[0, 10], [10, 50], [20, 12], [30, 12], [40, 12], [50, 30]];
+    const d = curvePath(pts), nums = d.split(/[MC]/).filter(Boolean).map(seg => seg.trim().split(/\s+/).map(Number));
+    assert.ok(d.startsWith('M0.0 10.0C') && nums.length === pts.length);
+    nums.slice(1).forEach((c, i) => {
+        const [y0, y1] = [pts[i][1], pts[i + 1][1]], lo = Math.min(y0, y1), hi = Math.max(y0, y1);
+        [c[1], c[3]].forEach(y => assert.ok(y >= lo - 1e-9 && y <= hi + 1e-9, `segment ${i}: ${y} outside ${lo}..${hi}`));
+        assert.deepEqual([c[4], c[5]], pts[i + 1]);   // through every point
+    });
+    assert.deepEqual([nums[3][1], nums[3][3]], [12, 12]);   // the plateau between 20 and 30 is a straight run
+});
+
+test('series colours start from the theme: ink orange, orange indigo, unless the user picked one', () => {
+    const accent = '#758BFD';   // the neutral default accent
+    assert.deepEqual(resolveSeriesStyles({ mode: 'ink', accent }, 3).map(x => x.color), ['#FF8600', '#F1F2F6', '#AEB8FE']);
+    assert.deepEqual(resolveSeriesStyles({ mode: 'orange', accent }, 3).map(x => x.color), ['#27187E', '#095A4F', '#8C1034']);
+    assert.equal(resolveSeriesStyles({ mode: 'ink', accent: '#4CE0B3' }, 1)[0].color, '#4CE0B3');
+    assert.equal(resolveSeriesStyles({ mode: 'orange', accent, series: [{ color: '#FFFFFF' }] }, 1)[0].color, '#FFFFFF');
+    assert.deepEqual(resolveSeriesStyles({ mode: 'light', accent }, 2).map(x => x.color), ['#758BFD', '#FF8600']);
+});
+
+test('seriesPaths closes each sampled line down to the plot bottom', () => {
+    const { lines, g } = world({}), [p] = seriesPaths(lines, g, 'curve');
     assert.ok(p.d.startsWith('M') && p.area.startsWith(p.d));
     assert.ok(p.area.endsWith(`L${g.x(lines[0].t[lines[0].t.length - 1]).toFixed(1)} ${g.bottom.toFixed(1)}L${g.l.toFixed(1)} ${g.bottom.toFixed(1)}Z`));
     assert.equal(seriesPaths(lines, g, 'layers')[1].d, g.paths[1]);

@@ -96,13 +96,26 @@ pub fn validate(spec: &ChartSpec, now: DateTime<Utc>) -> Result<(), AppError> {
     if to - spec.range.from > Duration::days(MAX_RANGE_DAYS) {
         return invalid("range is longer than 2 years");
     }
+    // The view is cosmetic, so it is only checked for sense. A window that misses the range
+    // entirely is rejected rather than clamped: validation does not rewrite specs.
+    if let Some(v) = &spec.view {
+        if v.focus.is_some_and(|f| usize::from(f) >= spec.series.len()) {
+            return invalid("view.focus must index a series");
+        }
+        if v.from.zip(v.to).is_some_and(|(from, to)| from >= to) {
+            return invalid("view.from must be before view.to");
+        }
+        if v.from.is_some_and(|f| f >= to) || v.to.is_some_and(|t| t <= spec.range.from) {
+            return invalid("view must overlap the chart range");
+        }
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{Range, Theme, Variant, WalletSpec};
+    use crate::types::{Range, Theme, Variant, View, WalletSpec};
 
     fn now() -> DateTime<Utc> {
         "2026-12-04T00:00:00Z".parse().unwrap()
@@ -130,6 +143,7 @@ mod tests {
             prompt: None,
             aside: None,
             aspect: Default::default(),
+            view: None,
         }
     }
 
@@ -206,6 +220,90 @@ mod tests {
             s.aside = Some(aside);
             assert_eq!(validate(&s, now()).is_ok(), ok);
         }
+    }
+
+    fn viewed(view: View) -> ChartSpec {
+        let mut s = spec(2, "2026-09-03T00:00:00Z", None);
+        s.view = Some(view);
+        s
+    }
+
+    fn at(t: &str) -> Option<DateTime<Utc>> {
+        Some(t.parse().unwrap())
+    }
+
+    #[test]
+    fn view_focus_must_index_a_series() {
+        let focus = |f| {
+            viewed(View {
+                from: None,
+                to: None,
+                focus: Some(f),
+            })
+        };
+        assert!(validate(&focus(1), now()).is_ok());
+        assert!(validate(&focus(2), now()).is_err());
+    }
+
+    #[test]
+    fn view_from_must_be_before_to() {
+        let win = |from, to| {
+            viewed(View {
+                from: at(from),
+                to: at(to),
+                focus: None,
+            })
+        };
+        assert!(validate(&win("2026-10-01T00:00:00Z", "2026-11-01T00:00:00Z"), now()).is_ok());
+        assert!(validate(&win("2026-11-01T00:00:00Z", "2026-10-01T00:00:00Z"), now()).is_err());
+        assert!(validate(&win("2026-10-01T00:00:00Z", "2026-10-01T00:00:00Z"), now()).is_err());
+    }
+
+    #[test]
+    fn view_must_overlap_the_range() {
+        let win = |from, to| {
+            viewed(View {
+                from: at(from),
+                to: at(to),
+                focus: None,
+            })
+        };
+        // Range is 2026-09-03 .. now (2026-12-04). Partial overlap and open ends are fine.
+        assert!(validate(&win("2026-08-01T00:00:00Z", "2026-09-10T00:00:00Z"), now()).is_ok());
+        assert!(
+            validate(
+                &viewed(View {
+                    from: at("2026-12-01T00:00:00Z"),
+                    to: None,
+                    focus: None
+                }),
+                now()
+            )
+            .is_ok()
+        );
+        assert!(validate(&win("2026-07-01T00:00:00Z", "2026-08-01T00:00:00Z"), now()).is_err());
+        assert!(
+            validate(
+                &viewed(View {
+                    from: at("2026-12-05T00:00:00Z"),
+                    to: None,
+                    focus: None
+                }),
+                now()
+            )
+            .is_err()
+        );
+        assert!(
+            validate(
+                &viewed(View {
+                    from: None,
+                    to: at("2026-09-01T00:00:00Z"),
+                    focus: None
+                }),
+                now()
+            )
+            .is_err()
+        );
     }
 
     #[test]

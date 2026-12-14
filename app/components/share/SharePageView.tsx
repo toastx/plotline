@@ -1,6 +1,6 @@
 "use client";
 
-import { MapPin, Quote, Repeat2, Sparkles } from 'lucide-react';
+import { BadgeCheck, MapPin, Quote, Repeat2, Sparkles } from 'lucide-react';
 import type { ChartData, ChartSpec } from '@plotline/types';
 import MultiLayerCanvas from '@/components/dashboard/MultiLayerCanvas';
 import { Button } from '@/components/ui/core';
@@ -8,8 +8,8 @@ import { fmtDay, fmtPct, fmtPrice } from '@/lib/charts/model';
 
 const WORD = { called: 'Shared', published: 'Published' } as const;
 
-/** The public `/c/[id]` page: the live chart under a big title, the stamp and the "since" badge, and ways in for readers. */
-export default function SharePageView({ id, spec, data, wordmark }: { id: string; spec: ChartSpec; data: ChartData; wordmark: boolean }) {
+/** The public `/c/[id]` page: the same card the builder shows (its own title, readouts and footer) under the stamp and the "since" badge, and ways in for readers. */
+export default function SharePageView({ id, spec, data, wordmark, verified }: { id: string; spec: ChartSpec; data: ChartData; wordmark: boolean; verified: boolean }) {
     const a = data.anchor, since = a ? data.stats.since_anchor_pct : null;
     return (
         <div data-theme={spec.theme.mode} style={{ minHeight: '100vh', background: 'var(--bg-canvas)', color: 'var(--text-primary)', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
@@ -18,9 +18,8 @@ export default function SharePageView({ id, spec, data, wordmark }: { id: string
                 <Button href="/" size="sm" icon={Sparkles}>Make your own</Button>
             </header>
             <main style={{ width: 1280, maxWidth: '100%', boxSizing: 'border-box', padding: '12px 24px 80px', display: 'flex', flexDirection: 'column', gap: 20 }}>
-                <div style={{ background: 'var(--surface-1)', border: '1px solid var(--border-hairline)', borderRadius: 24, padding: '32px 8px 8px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, padding: '0 24px' }}>
-                        <h1 style={{ margin: 0, font: '400 var(--display-3-size)/var(--display-3-lh) var(--font-sans)', letterSpacing: 'var(--display-3-track)', overflowWrap: 'anywhere' }}>{spec.title}</h1>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', font: '400 15px/22px var(--font-sans)', color: 'var(--text-secondary)' }}>
                             {a && (
                                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -33,10 +32,16 @@ export default function SharePageView({ id, spec, data, wordmark }: { id: string
                                     {fmtPct(since)} since {a ? WORD[a.kind].toLowerCase() : ''}
                                 </span>
                             )}
+                            {verified && (
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                    <BadgeCheck size={14} style={{ color: 'var(--positive)' }} />
+                                    Verified wallet owner
+                                </span>
+                            )}
                             <span className="ui-mono" style={{ color: 'var(--text-tertiary)' }}>live</span>
                         </div>
                     </div>
-                    <MultiLayerCanvas spec={spec} data={data} chartId={id} wordmark={wordmark} showTitle={false} transparent />
+                    <MultiLayerCanvas spec={spec} data={data} chartId={id} wordmark={wordmark} creditTarget="_blank" />
                 </div>
                 {spec.prompt && (
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 20, padding: '12px 12px 12px 28px', borderRadius: 9999, background: 'var(--surface-2)', flexWrap: 'wrap' }}>

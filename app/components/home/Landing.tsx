@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
 import { ArrowRight } from 'lucide-react';
 import type { FlipFrom } from '@/components/builder/Builder';
+import CoingeckoCredit from '@/components/charts/CoingeckoCredit';
 import SiteHeader from '@/components/site/SiteHeader';
 import { Badge } from '@/components/ui/core';
 import { PromptInput } from '@/components/ui/forms';
@@ -198,7 +199,7 @@ export default function Landing({ onSubmit, leaving = false, entering = false, f
                     <div className="h3-legal">
                         <p style={{ margin: 0, maxWidth: 640 }}>Charts are for information only and are not financial advice. Prices can be delayed.</p>
                         <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'center' }}>
-                            <Badge tone="neutral">Data by CoinGecko</Badge>
+                            <Badge tone="neutral"><CoingeckoCredit mode="light" target="_blank" /></Badge>
                             <span>© 2026 Plotline</span>
                             <a href="#">Terms</a>
                             <a href="#">Privacy</a>

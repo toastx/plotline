@@ -261,6 +261,7 @@ pub async fn spec_from_prompt(
         prompt: Some(prompt.to_owned()),
         aside: None,
         aspect: Default::default(),
+        view: None,
     };
     Ok((spec, warnings))
 }

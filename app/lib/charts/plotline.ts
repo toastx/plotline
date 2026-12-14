@@ -1,20 +1,29 @@
 // Geometry for the "Plotline" chart style (Claude Design: PlotlineChart.dc.html). Every series is drawn as
 // % change from its first close in the visible window, placed by time. Pure, so it runs under `node --test`.
-import type { Candle, LineStyle, Theme, Variant } from '@plotline/types';
+import type { Candle, LineStyle, Theme, ThemeMode, Variant } from '@plotline/types';
 import { fmtAxis, fmtDay, fmtPct, fmtPctTick, fmtPrice, lowerBound, nearest, nice, partsText, splitPrice, thin, timeTicks, type Model } from './model.ts';
 
 /** Series 1 cornflower, 2 orange, 3 accent ink (design tokens; the dash pattern tells them apart too). */
 const SERIES_COLORS = ['#758BFD', '#FF8600', 'var(--accent-ink)'];
 const LEGACY_DEFAULT_ACCENT = '#4ADE80';
+/** Default series colours per theme: ink starts with orange, orange with indigo; the other two stay apart from it and from the background (3:1 or better). */
+export const SERIES_BY_MODE: Record<ThemeMode, string[]> = {
+    light: SERIES_COLORS, dark: SERIES_COLORS,
+    ink: ['#FF8600', '#F1F2F6', '#AEB8FE'],
+    orange: ['#27187E', '#095A4F', '#8C1034'],
+};
 
 /** Per-series color and line pattern, honoring `theme.series` overrides with non-colliding defaults. */
 export function resolveSeriesStyles(theme?: Theme, count = 3): { color: string; line: LineStyle }[] {
-    const raw0 = theme?.series?.[0]?.color ?? theme?.accent;
-    const primary = raw0 && raw0.toUpperCase() !== LEGACY_DEFAULT_ACCENT ? raw0 : SERIES_COLORS[0];
+    const palette = SERIES_BY_MODE[theme?.mode ?? 'light'];
+    // An accent left at the neutral default (or the legacy one) means "the theme's first colour"
+    const neutral = [LEGACY_DEFAULT_ACCENT, SERIES_COLORS[0]].includes(theme?.accent?.toUpperCase() ?? '') ? undefined : theme?.accent;
+    const raw0 = theme?.series?.[0]?.color ?? neutral;
+    const primary = raw0 && raw0.toUpperCase() !== LEGACY_DEFAULT_ACCENT ? raw0 : palette[0];
     const used = new Set([primary.toUpperCase()]);
     return Array.from({ length: count }, (_, i) => {
         const color = i === 0 ? primary
-            : theme?.series?.[i]?.color || SERIES_COLORS.find(c => !used.has(c.toUpperCase())) || SERIES_COLORS[i % SERIES_COLORS.length];
+            : theme?.series?.[i]?.color || palette.find(c => !used.has(c.toUpperCase())) || palette[i % palette.length];
         used.add(color.toUpperCase());
         return { color, line: theme?.series?.[i]?.line ?? (i === 0 ? 'solid' : 'dotted') };
     });
@@ -97,11 +106,40 @@ export function geometry(lines: PlotLine[], from: number, to: number, W: number,
 
 export type Pt = [number, number];
 
-/** The variants drawn as steps: one step per `px` of plot width, each level change easing over the last `ease` of its step (0 is a vertical jump). */
-export const STEP_LOOK: Partial<Record<Variant, { px: number; ease: number }>> = { steps: { px: 14, ease: 0 }, bench: { px: 40, ease: 0.3 } };
+/** Monotone cubic (Fritsch-Carlson) through `pts`, ascending in x: it never overshoots the points, so a flat run stays flat. */
+export function curvePath(pts: Pt[]): string {
+    const n = pts.length, f = (v: number) => v.toFixed(1);
+    const h = pts.slice(1).map((p, i) => p[0] - pts[i][0]);
+    const d = pts.slice(1).map((p, i) => (p[1] - pts[i][1]) / (h[i] || 1));
+    const m = pts.map((_, i) => (i === 0 ? d[0] : i === n - 1 ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2));
+    d.forEach((s, i) => {
+        if (s === 0) { m[i] = m[i + 1] = 0; return; }
+        const a = m[i] / s, b = m[i + 1] / s, r = a * a + b * b;
+        if (r > 9) { const t = 3 / Math.sqrt(r); m[i] = t * a * s; m[i + 1] = t * b * s; }
+    });
+    return pts.reduce((p, [x1, y1], i) => {
+        if (!i) return `M${f(x1)} ${f(y1)}`;
+        const [x0, y0] = pts[i - 1], k = h[i - 1] / 3;
+        return `${p}C${f(x0 + k)} ${f(y0 + m[i - 1] * k)} ${f(x1 - k)} ${f(y1 - m[i] * k)} ${f(x1)} ${f(y1)}`;
+    }, '');
+}
 
-/** Most points a line keeps in a `W`px-wide plot: about one per `px` for the step variants, else ~2 per px (plenty for a line). */
-export const maxPoints = (variant: Variant, W: number) => { const px = STEP_LOOK[variant]?.px; return px ? Math.ceil((W - PAD.l - PAD.r) / px) : Math.ceil(W / 2) - 3; };
+/** Step-after path through `pts` for bench: a level holds until the next x, then changes over the last 30% of that interval along a cubic with horizontal tangents. */
+export function smoothStepPath(pts: Pt[]): string {
+    const f = (n: number) => n.toFixed(1);
+    return pts.reduce((d, [x1, y1], i) => {
+        if (!i) return `M${f(x1)} ${f(y1)}`;
+        const [x0, y0] = pts[i - 1], xs = x1 - (x1 - x0) * 0.3, xm = (xs + x1) / 2;
+        return `${d}H${f(xs)}C${f(xm)} ${f(y0)} ${f(xm)} ${f(y1)} ${f(x1)} ${f(y1)}`;
+    }, '');
+}
+
+/** The variants drawn from resampled points, about one per `px` of plot width, joined by `path`. */
+const SAMPLED: Partial<Record<Variant, { px: number; path: (pts: Pt[]) => string }>> = { curve: { px: 14, path: curvePath }, bench: { px: 40, path: smoothStepPath } };
+export const isSampled = (v: Variant) => v in SAMPLED;
+
+/** Most points a line keeps in a `W`px-wide plot: about one per `px` for the sampled variants, else ~2 per px (plenty for a line). */
+export const maxPoints = (variant: Variant, W: number) => { const px = SAMPLED[variant]?.px; return px ? Math.ceil((W - PAD.l - PAD.r) / px) : Math.ceil(W / 2) - 3; };
 
 /**
  * `l` cut to the points inside `a`..`b` (one past each edge) and thinned to at most `maxPts`.
@@ -115,28 +153,29 @@ export function thinLine(l: PlotLine, a: number, b: number, maxPts: number): Plo
     return { ...l, t: idx.map(j => l.t[j]), c: idx.map(j => l.c[j]), pct: idx.map(j => l.pct[j]) };
 }
 
-/** Step-after path through `pts`: a level holds until the next x, then changes over the last `ease` of that interval along a cubic with horizontal tangents. */
-export function stepPath(pts: Pt[], ease: number): string {
-    const f = (n: number) => n.toFixed(1);
-    return pts.reduce((d, [x1, y1], i) => {
-        if (!i) return `M${f(x1)} ${f(y1)}`;
-        const [x0, y0] = pts[i - 1], xs = x1 - (x1 - x0) * ease, xm = (xs + x1) / 2;
-        return `${d}H${f(xs)}C${f(xm)} ${f(y0)} ${f(xm)} ${f(y1)} ${f(x1)} ${f(y1)}`;
-    }, '');
-}
-
-/** Per series, the line path and the path of the area under it down to the plot bottom. `vis` is what `g` was built from. */
-export function seriesPaths(vis: PlotLine[], g: Geometry, variant: Variant) {
-    const look = STEP_LOOK[variant], f = (n: number) => n.toFixed(1);
+/** Per series, the line path and the path of the area between it and `floor` (the plot bottom unless given). `vis` is what `g` was built from. */
+export function seriesPaths(vis: PlotLine[], g: Geometry, variant: Variant, floor = g.bottom) {
+    const look = SAMPLED[variant], f = (n: number) => n.toFixed(1);
     return vis.map((l, i) => {
-        const d = look ? stepPath(l.t.map((t, j): Pt => [g.x(t), g.y(l.pct[j])]), look.ease) : g.paths[i];
-        return { d, area: `${d}L${f(g.x(l.t[l.t.length - 1]))} ${f(g.bottom)}L${f(g.x(l.t[0]))} ${f(g.bottom)}Z` };
+        const d = look ? look.path(l.t.map((t, j): Pt => [g.x(t), g.y(l.pct[j])])) : g.paths[i];
+        return { d, area: `${d}L${f(g.x(l.t[l.t.length - 1]))} ${f(floor)}L${f(g.x(l.t[0]))} ${f(floor)}Z` };
     });
 }
 
+/**
+ * Heat is green above a reference and red below it: the anchor's price when the focused line is line 0 and there is an anchor,
+ * else the start of the range. `thr` is that level's y, `off` where it sits in the plot from the top (0..1), for the gradient's hard stop.
+ */
+export function heatSplit(m: Model, lines: PlotLine[], g: Geometry, focus: number) {
+    const thr = g.y(focus === 0 && m.anchor ? pctOf(lines[0], m.anchor.price) : 0);
+    return { thr, off: Math.max(0, Math.min(1, (thr - g.top) / (g.bottom - g.top))) };
+}
+/** Opacity of the heat fill: green at the top and at the split, red at the split and at the bottom. */
+export const HEAT_FILL = { posTop: 0.22, posSplit: 0.06, negSplit: 0.05, negBottom: 0.16 };
+
 /** The variants that style each series by itself (heat, hairline and report style the focused one). */
-export type SeriesVariant = 'layers' | 'steps' | 'bench';
-export const isSeriesVariant = (v: Variant): v is SeriesVariant => v === 'layers' || v === 'steps' || v === 'bench';
+export type SeriesVariant = 'layers' | 'curve' | 'bench';
+export const isSeriesVariant = (v: Variant): v is SeriesVariant => v === 'layers' || v === 'curve' || v === 'bench';
 
 /** Stroke of a series in plot px; `on` is the focused one, `ink` and `dim` the primary and tertiary text colours. */
 export const seriesStroke = (v: SeriesVariant, on: boolean, color: string, ink: string, dim: string) =>
@@ -147,7 +186,7 @@ export type Fill = { kind: 'fade'; color: string; top: number; bottom: number } 
 export const seriesFill = (v: SeriesVariant, on: boolean, color: string, ink: string): Fill | undefined => {
     switch (v) {
         case 'layers': return { kind: 'fade', color, top: 0.18, bottom: 0.03 };
-        case 'steps': return { kind: 'dots', color, alpha: 0.5 };
+        case 'curve': return { kind: 'dots', color, alpha: 0.5 };
         case 'bench': return on ? { kind: 'hatch', color: ink, alpha: 0.2 } : undefined;
     }
 };
@@ -221,21 +260,38 @@ export function lineRefs(m: Model, lines: PlotLine[]): number[] {
 }
 const pillW = (text: string) => text.length * 6.6 + 34; // ponytail: estimated pill width, measure the DOM if labels clip
 
+/** The anchor's pill as drawn: `w` its text's width plus 20 padding, to the right of the anchor line or, when flipped, to its left. */
+export const anchorPill = (a: { label: string; labelX: number; flip: boolean }, w: (s: string) => number) => {
+    const pw = w(a.label) + 20;
+    return { left: a.flip ? a.labelX - pw : a.labelX, w: pw };
+};
+
 /**
- * Everything drawn on top of the lines: the shared/published anchor with its "since" badge, annotation pins
- * (pills that would collide fall back to the short label, then to a bare line), wallet trade markers
- * (same-side markers closer than `gap` px merge) and the average-buy line.
+ * The annotation pills of line 0's events: each its own, `w(label) + 32` wide, centred on its point but kept inside the plot, in rows from the top
+ * (24 high, 28 apart) where it would touch another pill. The anchor's pill holds the first spot of the top row; a fifth row is dropped.
+ */
+export function eventPills(m: Model, l0: PlotLine, g: Geometry, anchor: { left: number; w: number } | undefined, inView: (t: number) => boolean, w: (s: string) => number) {
+    const taken: number[][][] = anchor ? [[[anchor.left, anchor.left + anchor.w]]] : [];
+    return m.events.filter(e => inView(e.t) && e.t >= l0.t[0]).map(e => {
+        const pw = w(e.label) + 32, ex = g.x(e.t), left = Math.min(Math.max(ex - pw / 2, g.l), g.r - pw);
+        let row = 0;
+        while (taken[row]?.some(([a, b]) => left < b + 6 && left + pw > a - 6)) row++;
+        (taken[row] ??= []).push([left, left + pw]);
+        return { e, ex, ey: g.y(l0.pct[nearest(l0.t, e.t)]), left, w: pw, y: 4 + row * 28 };
+    }).filter(n => n.y <= 4 + 3 * 28);
+}
+
+/**
+ * Everything drawn on top of the lines besides the annotation pills (see `eventPills`): the shared/published anchor with its "since" badge,
+ * wallet trade markers (same-side markers closer than `gap` px merge) and the average-buy line.
  */
 export function overlays(m: Model, lines: PlotLine[], g: Geometry, gap = 14) {
-    const s1 = lines[0], at = (l: PlotLine, t: number) => l.pct[nearest(l.t, t)];
-    const taken: [number, number][] = [];
-    const fits = (a: number, b: number) => !taken.some(([c, d]) => a < d + 6 && b > c - 6);
+    const s1 = lines[0];
 
     let anchor: { x: number; label: string; labelX: number; flip: boolean; since?: { text: string; up: boolean; x: number; y: number } } | undefined;
     if (m.anchor && m.anchor.t >= s1.t[0]) {
         const x = g.x(m.anchor.t), label = `${ANCHOR_WORD[m.anchor.kind]} · ${fmtDay(m.anchor.t)}`, w = pillW(label);
         const flip = x + 8 + w > g.r, labelX = flip ? x - 8 : x + 8;
-        taken.push(flip ? [labelX - w, labelX] : [labelX, labelX + w]);
         const pct = (s1.c[s1.c.length - 1] / m.anchor.price - 1) * 100;
         const end = s1.t.length - 1;
         anchor = {
@@ -243,15 +299,6 @@ export function overlays(m: Model, lines: PlotLine[], g: Geometry, gap = 14) {
             since: g.x(s1.t[end]) - x > 140 ? { text: `${fmtPct(pct)} since ${ANCHOR_WORD[m.anchor.kind].toLowerCase()}`, up: pct >= 0, x: g.x(s1.t[end]), y: g.y(s1.pct[end]) } : undefined,
         };
     }
-
-    const events = m.events.filter(e => e.t >= s1.t[0]).map(e => {
-        const x = g.x(e.t), y = g.y(at(s1, e.t));
-        const pick = [e.label, e.short].find(t => { const w = pillW(t), c = Math.min(Math.max(x, g.l + w / 2), g.r - w / 2); return fits(c - w / 2, c + w / 2); });
-        if (pick === undefined) return { x, y };
-        const w = pillW(pick), cx = Math.min(Math.max(x, g.l + w / 2), g.r - w / 2);
-        taken.push([cx - w / 2, cx + w / 2]);
-        return { x, y, pill: { text: pick, cx } };
-    });
 
     const wl = lines[walletLine(m)];
     const raw: { x: number; v: number; kind: 'buy' | 'sell'; usd: number }[] = [];
@@ -269,7 +316,7 @@ export function overlays(m: Model, lines: PlotLine[], g: Geometry, gap = 14) {
     });
     const avg = m.wallet && m.wallet.avgBuy > 0 ? { y: g.y(pctOf(wl, m.wallet.avgBuy)), label: `Avg buy ${fmtPrice(m.wallet.avgBuy)}` } : undefined;
 
-    return { anchor, events, trades, avg };
+    return { anchor, trades, avg };
 }
 
 /** Triangle of half-width `s` centred on (x, y): pointing up for buys, down for sells. */

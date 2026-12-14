@@ -2,8 +2,8 @@
 
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Check, RotateCw } from 'lucide-react';
+import CoingeckoCredit from '@/components/charts/CoingeckoCredit';
 import { Button } from '@/components/ui/core';
-import { BUILDER_W, RATIO } from '@/lib/charts/layout';
 
 // The API is one request, so the steps advance on a timer until the answer lands; the last one waits for it
 const AT = [450, 1300, 2600];
@@ -48,19 +48,19 @@ export function ChartSkeleton({ loading = true, done = false, complete = false, 
         </span>
     );
     return (
-        <div className="pl-card" style={{ position: 'relative', background: 'var(--surface-1)', border: '1px solid var(--border-hairline)', borderRadius: 16, padding: '20px 24px 16px', display: 'flex', flexDirection: 'column', gap: 16, boxSizing: 'border-box', aspectRatio: RATIO['16:9'], maxWidth: BUILDER_W, marginInline: 'auto' }} aria-busy={loading} aria-label="Drawing your chart">
+        <div className="pl-card bld-skel" style={{ position: 'absolute', inset: 0, background: 'var(--surface-1)', border: '1px solid var(--border-hairline)', borderRadius: 16, display: 'flex', flexDirection: 'column', boxSizing: 'border-box', overflow: 'hidden' }} aria-busy={loading} aria-label="Drawing your chart">
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, height: 28, font: '500 14px/20px var(--font-sans)', flexWrap: 'wrap' }}>
+                <div className="bld-skel-steps" style={{ display: 'flex', alignItems: 'center', gap: 12, height: 28, font: '500 14px/20px var(--font-sans)', flexWrap: 'wrap', overflow: 'hidden' }}>
                     {STEPS.map((label, i) => {
                         const state = i < step ? 'done' : i === step ? 'now' : 'todo';
                         return (
                             <span key={label} style={{ display: 'flex', alignItems: 'center', gap: 12, color: state === 'todo' ? 'var(--text-tertiary)' : undefined }}>
                                 <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>{dot(state)}{label}</span>
-                                {i < STEPS.length - 1 && <span style={{ width: 32, height: 1, background: i < step ? 'var(--accent-secondary)' : 'var(--border-hairline)' }} />}
+                                {i < STEPS.length - 1 && <span className="bld-skel-join" style={{ width: 32, height: 1, background: i < step ? 'var(--accent-secondary)' : 'var(--border-hairline)' }} />}
                             </span>
                         );
                     })}
-                    <span className="ui-mono" style={{ marginLeft: 'auto', color: 'var(--text-tertiary)' }}>CoinGecko · {Math.max(1, Math.min(step + 1, 4))} of 4</span>
+                    <span className="ui-mono bld-skel-count" style={{ marginLeft: 'auto', color: 'var(--text-tertiary)' }}>CoinGecko · {Math.max(1, Math.min(step + 1, 4))} of 4</span>
                 </div>
                 <div style={{ height: 2, borderRadius: 9999, background: 'var(--surface-2)', overflow: 'hidden' }}><div style={{ width: `${(Math.max(0, Math.min(step + 1, 4)) / STEPS.length) * 100}%`, height: '100%', background: 'var(--accent-secondary)', transition: 'width 600ms ease-out' }} /></div>
             </div>
@@ -84,7 +84,7 @@ export function ChartSkeleton({ loading = true, done = false, complete = false, 
                 </div>
                 {children}
             </div>
-            <span className="ui-mono" style={{ color: 'var(--text-tertiary)' }}>Data by CoinGecko</span>
+            <CoingeckoCredit mode="light" />
         </div>
     );
 }
@@ -93,8 +93,8 @@ export function ChartSkeleton({ loading = true, done = false, complete = false, 
 export function UnavailableNotice({ retryIn, lastAt, onRetry }: { retryIn: number; lastAt?: string; onRetry: () => void }) {
     return (
         <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 5 }}>
-            <div role="alert" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, padding: '16px 20px', borderRadius: 16, background: 'var(--surface-1)', border: '1px solid var(--border-hairline)' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div role="alert" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, padding: '16px 20px', maxWidth: 'calc(100% - 24px)', boxSizing: 'border-box', textAlign: 'center', borderRadius: 16, background: 'var(--surface-1)', border: '1px solid var(--border-hairline)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 12 }}>
                     <span style={{ font: '400 15px/20px var(--font-sans)' }}>Prices are unavailable right now</span>
                     <Button variant="secondary" size="sm" icon={RotateCw} onClick={onRetry}>Retry</Button>
                 </div>
@@ -109,7 +109,7 @@ export function UnavailableNotice({ retryIn, lastAt, onRetry }: { retryIn: numbe
 /** Small floating card on the chart: wallet with no trades, etc. */
 export function StageNote({ children, action, onAction }: { children: ReactNode; action?: string; onAction?: () => void }) {
     return (
-        <div role="status" style={{ position: 'absolute', right: 24, bottom: 62, zIndex: 5, width: 340, maxWidth: 'calc(100% - 48px)', boxSizing: 'border-box', background: 'var(--surface-1)', border: '1px solid var(--border-hairline)', borderRadius: 16, padding: '12px 12px 12px 16px', display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div role="status" style={{ position: 'absolute', right: 'clamp(12px, 2vw, 24px)', bottom: 'clamp(40px, 9%, 62px)', zIndex: 5, width: 'min(340px, calc(100% - 24px))', boxSizing: 'border-box', background: 'var(--surface-1)', border: '1px solid var(--border-hairline)', borderRadius: 16, padding: '12px 12px 12px 16px', display: 'flex', alignItems: 'center', gap: 12 }}>
             <span style={{ flex: 1, font: '400 13px/18px var(--font-sans)' }}>{children}</span>
             {action && <Button variant="secondary" size="sm" onClick={onAction}>{action}</Button>}
         </div>
@@ -119,8 +119,8 @@ export function StageNote({ children, action, onAction }: { children: ReactNode;
 /** A real error (invalid spec, not signed in...) shown inside the card area, where the chart will be, so nothing moves. */
 export function StageError({ title, message, onSignIn }: { title: string; message: string; onSignIn?: () => void }) {
     return (
-        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 5, padding: 24 }}>
-            <div role="alert" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, maxWidth: 460, textAlign: 'center', padding: '18px 24px', borderRadius: 16, background: 'var(--surface-1)', border: '1px solid var(--border-hairline)' }}>
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 5, padding: 'clamp(12px, 3vw, 24px)' }}>
+            <div role="alert" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, maxWidth: 'min(460px, 100%)', textAlign: 'center', padding: '18px 24px', borderRadius: 16, background: 'var(--surface-1)', border: '1px solid var(--border-hairline)' }}>
                 <span style={{ font: '500 16px/24px var(--font-sans)' }}>{title}</span>
                 <span style={{ font: '400 14px/20px var(--font-sans)', color: 'var(--text-secondary)' }}>{message}</span>
                 {onSignIn && <Button size="sm" onClick={onSignIn}>Sign in</Button>}

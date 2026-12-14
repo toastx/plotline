@@ -123,24 +123,31 @@ pub struct ChartRow {
     pub spec: ChartSpec,
     pub anchor_price: Option<f64>,
     pub owner_plan: Plan,
+    pub owner_wallet: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
 pub async fn get_chart(pool: &PgPool, id: &str) -> Result<Option<ChartRow>, AppError> {
     let sql = format!(
-        "select c.spec, c.anchor_price::float8, coalesce({EFFECTIVE_PLAN}, 'free'), c.created_at \
+        "select c.spec, c.anchor_price::float8, coalesce({EFFECTIVE_PLAN}, 'free'), \
+         (select i.identity_data->'custom_claims'->>'address' from auth.identities i \
+          where i.user_id = c.owner and i.provider = 'web3' limit 1), c.created_at \
          from charts c left join profiles p on p.id = c.owner where c.id = $1"
     );
-    let row = sqlx::query_as::<_, (Json<ChartSpec>, Option<f64>, String, DateTime<Utc>)>(AssertSqlSafe(sql))
-        .bind(id)
-        .fetch_optional(pool)
-        .await?;
-    Ok(row.map(|(spec, anchor_price, plan, created_at)| ChartRow {
-        spec: spec.0,
-        anchor_price,
-        owner_plan: plan_of(&plan),
-        created_at,
-    }))
+    let row =
+        sqlx::query_as::<_, (Json<ChartSpec>, Option<f64>, String, Option<String>, DateTime<Utc>)>(AssertSqlSafe(sql))
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(
+        row.map(|(spec, anchor_price, plan, owner_wallet, created_at)| ChartRow {
+            spec: spec.0,
+            anchor_price,
+            owner_plan: plan_of(&plan),
+            owner_wallet,
+            created_at,
+        }),
+    )
 }
 
 /// Cursor = `<created_at micros>_<id>`; ids may contain `_`, so split once.
@@ -243,6 +250,7 @@ mod tests {
             prompt: None,
             aside: None,
             aspect: Default::default(),
+            view: None,
         }
     }
 
@@ -306,6 +314,21 @@ mod tests {
         assert_eq!(row.spec, spec("t"));
         assert_eq!(row.anchor_price, Some(1.5));
         assert_eq!(row.owner_plan, Plan::Free);
+        assert_eq!(row.owner_wallet, None);
+        sqlx::query(
+            "insert into auth.identities (user_id, provider, identity_data) values \
+             ($1::uuid, 'web3', '{\"custom_claims\":{\"address\":\"WaLLet111\"}}'), \
+             ($2::uuid, 'email', '{\"email\":\"a@b.c\"}')",
+        )
+        .bind(u1)
+        .bind(u2)
+        .execute(&pool)
+        .await
+        .expect("identities");
+        let owned = get_chart(&pool, "id_0").await.expect("get").expect("row");
+        assert_eq!(owned.owner_wallet.as_deref(), Some("WaLLet111"));
+        let email = get_chart(&pool, "other").await.expect("get").expect("row");
+        assert_eq!(email.owner_wallet, None, "an email identity is not a wallet");
         assert!(get_chart(&pool, "missing").await.expect("get").is_none());
 
         // Pro only while plan_until is in the future.
