@@ -70,14 +70,14 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
     // The window the sharer was looking at (`spec.view`); the lines rebase at its start, like a range tab on the canvas
     const stamp = (iso?: string) => (iso ? Date.parse(iso) / 1000 : undefined);
     const vFrom = stamp(spec.view?.from), vTo = stamp(spec.view?.to);
-    const from = Math.min(Math.max(m.t0, vFrom ?? m.t0), Math.max(m.t0, m.t1 - m.dt));
+    const from = Math.min(Math.max(m.t0, vFrom ?? m.data.view_from), Math.max(m.t0, m.t1 - m.dt));
     const to = Math.max(Math.min(m.t1, vTo ?? m.t1), Math.min(m.t1, from + m.dt));
     const inView = (t: number) => t >= from && t <= to;
     const rawLines = windowLines(m, from);
     const styles = resolveSeriesStyles(spec.theme, rawLines.length);
     const lines = rawLines.map((l, i) => ({
         ...l,
-        color: staticColor(styles[i]?.color ?? l.color, th.accentInk),
+        color: variant === 'heat' ? th.text : staticColor(styles[i]?.color ?? l.color, th.accentInk),
         line: (styles[i]?.line ?? l.line) as LineStyle,
     }));
     const picked = spec.view?.focus ?? null;   // as on the canvas: a comparison with no focus has none selected (% axis, no emphasis)
@@ -116,8 +116,9 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
     const markerW = { heat: 7, hairline: 7, report: 7, layers: 7, curve: 9, bench: 16 } satisfies Record<Variant, number>;
     const items = lines.map(l => {
         const symW = markerW[variant] + 8 + (l.image ? 24 : 0) + textWidth(l.label, 12, 500), price = l.price.muted + l.price.strong + l.price.tail, chg = fmtPct(l.change);
-        const figW = curve ? Math.max(textWidth(chg, 36, 400, true, -1), textWidth(price, 14, 400, true)) : textWidth(price, 40, 400, true, -1.2) + 12 + textWidth(chg, 14, 500, true);
-        return { w: Math.max(symW, figW), h: curve ? 86 : 66 };
+        const figW = curve ? Math.max(textWidth(chg, 36, 400, true, -1), textWidth(price, 14, 400, true))
+            : textWidth(price, 40, 400, true, -1.2) + 12 + textWidth(chg, 14, 500, true);
+        return { w: Math.max(symW, figW), h: 22 + (curve ? 64 : 44) };
     });
     const wal = spec.wallet && m.wallet ? {
         addr: `${spec.wallet.address.slice(0, 4)}…${spec.wallet.address.slice(-4)}`,
@@ -157,7 +158,7 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
                 switch (variant) {
                     case 'layers': add('rect', { x: bx, y: cy - 3.5, width: 7, height: 7, rx: 2, fill: l.color }); break;
                     case 'curve': add('circle', { cx: bx + 4.5, cy, r: 3.75, fill: 'none', stroke: l.color, strokeWidth: 1.5 }); break;
-                    case 'bench': add('line', { x1: bx, x2: bx + 16, y1: cy, y2: cy, stroke: on ? th.text : th.tertiary, strokeWidth: 2, strokeDasharray: on ? undefined : '4 3' }); break;
+                    case 'bench': add('line', { x1: bx, x2: bx + 16, y1: cy, y2: cy, stroke: l.color, strokeWidth: 2, strokeDasharray: on ? undefined : '4 3' }); break;
                     case 'heat': case 'hairline': case 'report': add('circle', { cx: bx + 3.5, cy, r: 3.5, fill: l.color }); break;
                     default: assertNever(variant);
                 }
@@ -203,13 +204,13 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
         const g = geometry(vis, from, to, pw / k, lh, lineRefs(m, lines), focus);
         const heat = variant === 'heat' ? heatSplit(m, lines, g, focus) : undefined;   // green above the reference, red below, as on the canvas
         const paths = seriesPaths(vis, g, variant, heat?.thr);
-        const fills = lines.map((l, i) => isSeriesVariant(variant) ? seriesFill(variant, i === sel, l.color, th.text) : undefined);
+        const fills = lines.map((l, i) => isSeriesVariant(variant) ? seriesFill(variant, i === sel, l.color) : undefined);
         const o = overlays({ ...m, anchor: m.anchor && inView(m.anchor.t) ? m.anchor : undefined, trades: m.trades.filter(t => inView(t.t)) }, lines, g);
         const textW = (s: string) => textWidth(s, 12, 500), ap = o.anchor && anchorPill(o.anchor, textW);
         const notes = eventPills(m, lines[0], g, ap, inView, textW);
         const level = anchorLevel(m, lines);
         const ly = level && g.y(level.v);
-        const yTicks = m.kind === 'pct' || sel === null ? g.yTicks : priceTicks(g, lines[focus].c[0], lh);
+        const yTicks = sel === null || (m.kind === 'pct' && lines.length < 2) ? g.yTicks : priceTicks(g, lines[focus].base, lh);
         // A date about every 70px of the window, as on the canvas
         const xTicks = timeTicks(from, to, Math.max(2, Math.floor((g.r - g.l) / 70))).map(t => ({ left: g.x(t.t), label: t.label })).filter(t => t.left > g.l + 20 && t.left < g.r - 20);
         const main = lines[focus].color;
@@ -274,10 +275,10 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
             drawOrder.forEach(i => {
                 const on = i === sel, lit = on || sel === null;
                 const s = isSeriesVariant(variant)
-                    ? { ...seriesStroke(variant, on, lines[i].color, th.text, th.tertiary), opacity: 1 }
+                    ? { ...seriesStroke(variant, on, lines[i].color), opacity: 1 }
                     : { color: lines[i].color, width: lit ? variant === 'report' ? 2.75 : variant === 'heat' ? 2.25 : 2.5 : 1.5, opacity: lit ? 1 : 0.62, dash: lines[i].line === 'dotted' ? [1.5, 5] : [] };
                 add('path', {
-                    d: paths[i].d, fill: 'none', stroke: heat && on ? `url(#${heatLineId})` : s.color, strokeWidth: s.width, strokeOpacity: s.opacity,
+                    d: paths[i].d, fill: 'none', stroke: heat && lit ? `url(#${heatLineId})` : s.color, strokeWidth: s.width, strokeOpacity: s.opacity,
                     strokeDasharray: s.dash.join(' ') || undefined, strokeLinecap: 'round', strokeLinejoin: 'round',
                 });
             });

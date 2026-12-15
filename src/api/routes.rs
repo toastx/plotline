@@ -16,7 +16,7 @@ use axum::{
 use moka::future::Cache;
 use sqlx::PgPool;
 use subtle::ConstantTimeEq;
-use tower_http::cors::CorsLayer;
+use tower_http::{compression::CompressionLayer, cors::CorsLayer};
 
 use crate::{
     api::{
@@ -108,6 +108,7 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         .route("/healthz", get(|| async { "ok" }))
         .merge(internal)
         .merge(open.merge(session).merge(public).layer(cors))
+        .layer(CompressionLayer::new()) // a year of hourly candles is ~1 MB of JSON; gzip/br cut it ~5x
         .with_state(state))
 }
 

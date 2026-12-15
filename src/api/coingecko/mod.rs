@@ -5,4 +5,4 @@ pub mod fx;
 pub mod resolve;
 pub mod wallet;
 
-pub use client::{CoinGecko, Fetched, SearchCoin, parse};
+pub use client::{CoinGecko, Fetched, HOUR_SECS, SearchCoin, parse};

@@ -138,7 +138,7 @@ fn schema() -> Value {
 }
 
 fn system_prompt(today: NaiveDate) -> String {
-    let variants = Variant::ALL.map(Variant::name).join(", ");
+    let variants = Variant::ALL.map(|v| format!("{} ({})", v.name(), v.title())).join(", ");
     let themes = ThemeMode::ALL.map(ThemeMode::name).join(", ");
     format!(
         "You turn a sentence about crypto token or stock prices into a chart request. Today is {today} (UTC). \
@@ -146,7 +146,7 @@ fn system_prompt(today: NaiveDate) -> String {
          from/to: ISO 8601 UTC; null from means the last 3 months, null to means now. \
          anchor: only when the user says they called or published at a moment (kind called or published), else null. \
          annotations: events the user asks to mark, with a short label of at most 12 characters. \
-         variant: one of {variants}, only if the user names a style, else null. \
+         variant: the style id, one of {variants}; the user may say the id or the name in brackets (\"tide\" or \"heat\" is heat), answer with the id; only if the user names a style, else null. \
          theme: one of {themes}, only if the user asks for one, else null. title: a short chart title."
     )
 }
@@ -225,7 +225,13 @@ mod tests {
         assert_eq!(allowed.len(), Variant::ALL.len() + 1, "all variants plus null");
         assert!(allowed.contains(&json!("report")) && allowed.contains(&Value::Null));
         let prompt = system_prompt("2026-12-07".parse().expect("date"));
-        assert!(prompt.contains("one of heat, hairline, report,"));
+        // The UI names map to the ids, so users typing either get the same style.
+        assert!(
+            prompt.contains(
+                "heat (Tide), hairline (Thread), report (Ledger), layers (Strata), curve (Flow), bench (Rival)"
+            )
+        );
+        assert!(prompt.contains("answer with the id"));
         let s: LlmSpec = serde_json::from_str(r#"{"tokens":["BONK"],"variant":"report"}"#).expect("spec");
         assert_eq!(s.variant, Some(Variant::Report));
         // Strict mode: every property is required, and chart kind is not the LLM's to set.

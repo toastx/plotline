@@ -190,13 +190,16 @@ button.ui-chip:hover { background: var(--surface-2-hover); }
 /* annotations drawer: beside the card, which narrows (and slides left) as the stage's right padding grows to the drawer's column.
    It opens with a clip-path wipe and a cornflower scan line travelling with the edge; the content fades in after. Reduced motion: instant. */
 .bld-main { overflow-x: clip; }
-.bld-stage { --drawer-w: clamp(280px, 26vw, 360px); --drawer-gap: 16px; --drawer-ms: 420ms; --drawer-ease: cubic-bezier(0.65, 0, 0.35, 1); transition: padding-right var(--drawer-ms) var(--drawer-ease); }
-.bld-stage[data-notes], .bld-stage[data-thesis] { padding-right: calc(var(--drawer-w) + var(--drawer-gap)); }
+.bld-stage { --drawer-w: clamp(480px, 42vw, 620px); --drawer-gap: 16px; --drawer-ms: 420ms; --drawer-ease: cubic-bezier(0.65, 0, 0.35, 1); transition: padding-right var(--drawer-ms) var(--drawer-ease); }
+.bld-stage[data-notes] { padding-right: calc(var(--drawer-w) + var(--drawer-gap)); }
 .bld-drawer {
-  position: absolute; top: 0; bottom: 0; left: calc(100% + var(--drawer-gap)); width: var(--drawer-w); z-index: 5; box-sizing: border-box; padding: 16px; display: flex; flex-direction: column; gap: 14px;
+  position: absolute; top: 0; bottom: 0; left: calc(100% + var(--drawer-gap)); width: var(--drawer-w); z-index: 5; box-sizing: border-box; padding: 16px;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px;
   background: var(--surface-1); border: 1px solid var(--border-hairline); border-radius: 16px;
   clip-path: inset(0 100% 0 0 round 16px); transition: clip-path var(--drawer-ms) var(--drawer-ease);
 }
+.bld-drawer-pane { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
+.bld-drawer-pane + .bld-drawer-pane { border-left: 1px solid var(--border-hairline); padding-left: 16px; }
 .bld-drawer[data-open] { clip-path: inset(0 0 0 0 round 16px); }
 .bld-drawer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--cornflower); box-shadow: -10px 0 24px 4px color-mix(in srgb, var(--cornflower) 55%, transparent); opacity: 0; pointer-events: none; }
 .bld-drawer[data-open]::after { animation: bld-scan var(--drawer-ms) var(--drawer-ease) both; }
@@ -204,24 +207,17 @@ button.ui-chip:hover { background: var(--surface-2-hover); }
 .bld-drawer > * { opacity: 0; transition: opacity 160ms ease-out; }
 .bld-drawer[data-open] > * { opacity: 1; transition: opacity 320ms ease-out calc(var(--drawer-ms) * 0.45); }
 @media (max-width: 760px) { /* no room beside the card: over it, as a sheet */
-  .bld-stage[data-notes], .bld-stage[data-thesis] { padding-right: 0; }
-  .bld-drawer { top: 56px; bottom: 8px; left: 8px; right: 8px; width: auto; }
+  .bld-stage[data-notes] { padding-right: 0; }
+  .bld-drawer { top: 56px; bottom: 8px; left: 8px; right: 8px; width: auto; grid-template-columns: 1fr; overflow-y: auto; }
+  .bld-drawer-pane + .bld-drawer-pane { border-left: 0; border-top: 1px solid var(--border-hairline); padding-left: 0; padding-top: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .bld-stage, .bld-drawer, .bld-drawer > * { transition: none !important; } .bld-drawer::after { animation: none !important; } }
-/* thesis panel: the drawer's column, at the top of it and under it (the drawer slides over it). On a phone it is a sheet that shows only while editing. */
-.bld-thesis { position: absolute; top: 0; left: calc(100% + var(--drawer-gap)); width: var(--drawer-w); max-height: 100%; z-index: 4; box-sizing: border-box; padding: 16px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; background: var(--surface-1); border: 1px solid var(--border-hairline); border-radius: 16px; }
-.bld-thesis header { display: flex; align-items: center; justify-content: space-between; }
-.bld-thesis h3 { margin: 0; font: 500 13px/20px var(--font-sans); color: var(--text-tertiary); }
-.bld-thesis button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); cursor: pointer; }
-.bld-thesis button:hover { background: var(--platinum); }
-.bld-thesis-tools { display: flex; gap: 2px; }
-.bld-thesis textarea { box-sizing: border-box; width: 100%; min-height: 140px; resize: vertical; padding: 8px 10px; border: 1px solid var(--border-hairline); border-radius: 10px; background: transparent; color: inherit; font: 400 14px/20px var(--font-sans); }
-.bld-thesis-view { cursor: text; }
-.bld-thesis-view > span { font: 400 14px/20px var(--font-sans); color: var(--text-tertiary); }
-@media (max-width: 760px) {
-  .bld-thesis { top: 56px; bottom: auto; left: 8px; right: 8px; width: auto; z-index: 6; opacity: 0; pointer-events: none; }
-  .bld-thesis:focus-within { opacity: 1; pointer-events: auto; }
-}
+/* thesis editor inside the Thesis popover */
+.bld-thesis-ed { display: flex; flex-direction: column; gap: 8px; }
+.bld-thesis-tools { display: flex; align-items: center; gap: 2px; }
+.bld-thesis-tools button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.bld-thesis-tools button:hover { background: var(--platinum); }
+.bld-thesis-ed textarea { box-sizing: border-box; width: 100%; min-height: 130px; resize: vertical; padding: 8px 10px; border: 1px solid var(--border-hairline); border-radius: 10px; background: transparent; color: inherit; font: 400 14px/20px var(--font-sans); }
 /* the Markdown subset the thesis allows (lib/markdown.tsx), in the surrounding text colour */
 .pl-md { font: 400 14px/20px var(--font-sans); overflow-wrap: anywhere; }
 .pl-md p, .pl-md ul { margin: 0; }

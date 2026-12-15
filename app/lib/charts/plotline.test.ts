@@ -6,9 +6,9 @@ import { anchorLevel, bucket, candleGeometry, geometry, curvePath, eventPills, h
 
 const day = 86400, t0 = Date.UTC(2026, 8, 1) / 1000;
 const candles = (n: number, f: (i: number) => number) => Array.from({ length: n }, (_, i) => [t0 + i * day, f(i), f(i), f(i), f(i), 1] as [number, number, number, number, number, number]);
-const spec = { v: 1, variant: 'heat', title: 't', series: [], range: { from: '', to: null }, annotations: [], theme: { mode: 'light', accent: '#4ADE80' } } as never;
+const spec = { v: 1, variant: 'hairline', title: 't', series: [], range: { from: '', to: null }, annotations: [], theme: { mode: 'light', accent: '#4ADE80' } } as never;
 const data = {
-    resolution: 'day', generated_at: 0, events: [], stats: { last: 1, change_pct: 0, since_anchor_pct: null, volume_24h: 0 },
+    view_from: t0, resolution: 'day', generated_at: 0, events: [], stats: { last: 1, change_pct: 0, since_anchor_pct: null, since_anchor_pcts: [null, null], volume_24h: 0 },
     series: [{ label: 'A', candles: candles(30, i => 1 + i * 0.1) }, { label: 'B', candles: candles(30, i => 2 - i * 0.01) }],
 } as never;
 
@@ -16,6 +16,7 @@ test('series are rebased to % change from the first close in the window', () => 
     const m = buildModel(spec, data);
     const all = windowLines(m, m.t0);
     assert.equal(all[0].color, '#758BFD');
+    assert.equal(windowLines(buildModel({ ...(spec as object), variant: 'heat' } as never, data), m.t0)[0].color, 'var(--text-primary)');   // heat has fixed colours
     assert.equal(all[1].color, '#FF8600');
     assert.equal(all[0].line, 'solid');
     assert.equal(all[1].line, 'dotted');
@@ -27,8 +28,9 @@ test('series are rebased to % change from the first close in the window', () => 
     assert.equal(all[0].pct[0], 0);
     assert.ok(Math.abs(all[0].change - 290) < 1e-9);
     const late = windowLines(m, t0 + 20 * day);
-    assert.equal(late[0].t[0], t0 + 20 * day);
-    assert.equal(late[0].pct[0], 0);
+    assert.equal(late[0].t[0], t0);              // full history kept for pan/zoom out
+    assert.equal(late[0].base, late[0].c[20]);
+    assert.equal(late[0].pct[20], 0);
     assert.equal(late[0].price.strong + late[0].price.tail, '$3.90');
 });
 
@@ -90,12 +92,18 @@ test('wallet trades merge per side within the gap, never across sides, and avg b
     assert.ok(avg && avg.label.startsWith('Avg buy $2') && avg.y > w.g.top && avg.y < w.g.bottom);
 });
 
-test('toolbar ranges hide what the data cannot fill and window from the end', () => {
+test('toolbar ranges show 1D/7D/1M/3M only when the loaded data is at least that long', () => {
     const { m } = world({});                       // 29 days of daily candles
-    assert.deepEqual(visibleRanges(m), ['7D', 'ALL']);   // 1D has one candle, 1M and longer exceed the data
-    assert.equal(rangeFrom(m, 'ALL'), m.t0);
+    assert.deepEqual(visibleRanges(m), ['7D']);    // 1D has <6 candles, 1M and 3M exceed 29 days
     assert.equal(rangeFrom(m, '7D'), m.t1 - 7 * day);
     assert.equal(rangeFrom(m, '1Y'), m.t0);        // never before the loaded data
+
+    const hr = 3600;
+    const yearData = {
+        ...(data as object),
+        series: [{ label: 'A', candles: Array.from({ length: 24 * 100 }, (_, i) => [t0 + i * hr, 10, 10, 10, 10, 1]) }],
+    } as never;
+    assert.deepEqual(visibleRanges(buildModel(spec, yearData)), ['1D', '7D', '1M', '3M']);
 });
 
 test('hover snaps to the nearest series-1 candle and reports one % per series', () => {
@@ -181,15 +189,35 @@ test('the kind defaults by series count and the area kind carries the anchor lev
     assert.equal(buildModel({ ...(spec as object), theme: { ...(spec as { theme: object }).theme, kind: 'candles' } } as never, { ...(one as object) } as never).kind, 'candles');
 });
 
-test('thinLine samples a fixed index grid, so panning never regroups the candles', () => {
-    const m = buildModel(spec, data), [l] = windowLines(m, m.t0);
-    const a = thinLine(l, t0 + 4 * day, t0 + 24 * day, 5), b = thinLine(l, t0 + 5 * day, t0 + 25 * day, 5);
-    const idx = (x: { t: number[] }) => x.t.map(t => l.t.indexOf(t));
-    assert.deepEqual(idx(a), [0, 5, 10, 15, 20, 24]);   // multiples of 5, then the last point
-    assert.deepEqual(idx(b), [0, 5, 10, 15, 20, 25]);   // panned one candle: the same grid
-    assert.deepEqual(a.pct, a.t.map(t => l.pct[l.t.indexOf(t)]));
-    assert.equal(maxPoints('curve', 800), Math.ceil((800 - 52 - 12) / 14));
-    assert.equal(maxPoints('heat', 800), 397);
+test('thinLine uses time-anchored M4 decimation: stable under pan, preserves spikes, draws all when sparse', () => {
+    const hr = 3600, n = 200;
+    const spikeAt = 103, dipAt = 105;
+    const prices = Array.from({ length: n }, (_, i) => (i === spikeAt ? 500 : i === dipAt ? 1 : 100 + Math.sin(i / 5)));
+    const denseData = {
+        ...(data as object),
+        series: [{ label: 'A', candles: prices.map((p, i) => [t0 + i * hr, p, p, p, p, 1]) }],
+    } as never;
+    const [l] = windowLines(buildModel(spec, denseData), t0);
+
+    // Fewer candles than columns -> draw all candles in range (indices 9..30 inclusive = 22)
+    const sparse = thinLine(l, t0 + 10 * hr, t0 + 30 * hr, 100);
+    assert.equal(sparse.t.length, 22);
+
+    // Panning by 1 candle with fixed span keeps the exact same points in the overlapping buckets
+    const a = thinLine(l, t0 + 20 * hr, t0 + 180 * hr, 20);
+    const b = thinLine(l, t0 + 21 * hr, t0 + 181 * hr, 20);
+    const overlapA = a.t.filter(t => t >= t0 + 32 * hr && t <= t0 + 168 * hr);
+    const overlapB = b.t.filter(t => t >= t0 + 32 * hr && t <= t0 + 168 * hr);
+    assert.deepEqual(overlapA, overlapB);
+
+    // Both spike and dip survive M4 decimation
+    assert.ok(a.c.includes(500), 'spike survived M4');
+    assert.ok(a.c.includes(1), 'dip survived M4');
+
+    // Flow (curve) and Rival (bench) sample at denser spacing than before
+    assert.equal(maxPoints('curve', 800), Math.ceil((800 - 52 - 12) / 6));
+    assert.equal(maxPoints('bench', 800), Math.ceil((800 - 52 - 12) / 12));
+    assert.equal(maxPoints('heat', 800), 800 - 52 - 12);
 });
 
 test('smoothStepPath holds each level, then eases over the last 30% with horizontal tangents', () => {

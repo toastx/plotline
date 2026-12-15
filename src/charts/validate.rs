@@ -88,12 +88,12 @@ pub fn validate(spec: &ChartSpec, now: DateTime<Utc>) -> Result<(), AppError> {
         }
     }
     if let Some(w) = &spec.wallet {
-        let traded = spec
-            .series
-            .iter()
-            .any(|s| matches!(s, SeriesSpec::Onchain { address, .. } if *address == w.token));
+        let traded = spec.series.iter().any(|s| match s {
+            SeriesSpec::Onchain { address, .. } => *address == w.token,
+            SeriesSpec::Coin { id, .. } => *id == w.token,
+        });
         if !is_solana_address(&w.address) || !traded {
-            return invalid("wallet needs a valid address and a token that is an onchain series");
+            return invalid("wallet needs a valid address and a token that is a charted series");
         }
     }
     let to = spec.range.to.unwrap_or(now);
@@ -326,5 +326,12 @@ mod tests {
             token: "other".into(),
         });
         assert!(validate(&s, now()).is_err());
+
+        let mut c = spec(1, "2026-09-03T00:00:00Z", None);
+        c.wallet = Some(WalletSpec {
+            address: MINT.into(),
+            token: "c0".into(),
+        });
+        assert!(validate(&c, now()).is_ok());
     }
 }

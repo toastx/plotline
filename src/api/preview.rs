@@ -24,7 +24,7 @@ use crate::{
     db,
     error::{ApiJson, ApiQuery, AppError},
     types::{
-        AnchorSpec, Annotation, ChartSpec, PreviewRequest, PreviewResponse, Range, Resolution, SeriesSpec, Theme,
+        AnchorSpec, Annotation, ChartSpec, PreviewRequest, PreviewResponse, Range, SeriesSpec, Theme,
         TokenSearchResponse,
     },
 };
@@ -171,7 +171,7 @@ async fn with_coin_fallback(
         return (resolved.series, None);
     }
     let probe = cg
-        .onchain_candles(network, address, from, to, Resolution::pick(to - from), now.timestamp())
+        .onchain_candles(network, address, builder::load_from(range, now), to, now.timestamp())
         .await;
     match probe {
         Ok(f) if !f.candles.is_empty() => (resolved.series, None),

@@ -68,13 +68,14 @@ export default function MultiLayerCanvas({
 }: PlotlineChartProps) {
     const m = useMemo(() => buildModel(spec, data), [spec, data]);
     const ranges = useMemo(() => visibleRanges(m), [m]);
-    // A shared chart starts in the window and on the series the sharer was looking at (`spec.view`), which the tab strip shows as no tab
+    // Open on `spec.view` when saved, otherwise `data.view_from` -> end, while keeping full history for pan/zoom out
     const viewFrom = spec.view?.from ? Date.parse(spec.view.from) / 1000 : undefined, viewTo = spec.view?.to ? Date.parse(spec.view.to) / 1000 : undefined;
-    const [range, setRange] = useState(viewFrom === undefined ? 'ALL' : 'VIEW');
+    const defaultFrom = Math.min(Math.max(m.t0, m.data.view_from), Math.max(m.t0, m.t1 - m.dt));
+    const openFrom = viewFrom !== undefined ? Math.max(m.t0, viewFrom) : defaultFrom;
+    const [pickedRange, setPickedRange] = useState<string | undefined>(undefined);
     const [titleEdit, setTitleEdit] = useState<string | null>(null);   // the title as it was when editing began, to restore if it is left empty
-    const from = range === 'VIEW' && viewFrom !== undefined ? Math.max(m.t0, viewFrom) : rangeFrom(m, range), to = m.t1;
+    const from = pickedRange ? rangeFrom(m, pickedRange) : openFrom, to = m.t1;
     const lines = useMemo(() => windowLines(m, from), [m, from]);   // % values are fixed per range tab; zoom and pan never rebase them
-    const u0 = (from - m.t0) / m.dt;
     const [focus, setFocus] = useState<number | null>(spec.view?.focus ?? null);   // a comparison opens on none: % axis, no emphasis
     const sel = lines.length < 2 ? 0 : focus !== null && focus < lines.length ? focus : null;   // the emphasised series, null = none
     const activeIdx = sel ?? 0;   // what the single-series geometry (area, stems, peak) hangs on
@@ -87,10 +88,9 @@ export default function MultiLayerCanvas({
     const yRange = useRef({ min: 0, max: 1, ready: false });
     const pills = useRef<{ x: number; y: number; w: number; note: Note }[]>([]);   // where this frame's annotation pills are, for clicks
     const born = useRef(-Infinity);
-    const start = viewFrom !== undefined || viewTo !== undefined
-        ? { from: ((viewFrom ?? m.t0) - m.t0) / m.dt, to: viewTo === undefined ? (m.t1 - m.t0) / m.dt : (viewTo - m.t0) / m.dt } : undefined;
+    const start = { from: (openFrom - m.t0) / m.dt, to: viewTo === undefined ? (m.t1 - m.t0) / m.dt : (viewTo - m.t0) / m.dt };
     const { plotRef, canvasRef, bind, zoomed, kick, fit, window: visible } = useCanvasView({
-        m, u0, start, plotX: W => [PAD.l, W - PAD.r], plotY: H => [PAD.t, H - PAD.b, H - PAD.b],
+        m, u0: 0, start, plotX: W => [PAD.l, W - PAD.r], plotY: H => [PAD.t, H - PAD.b, H - PAD.b],
         onClick: onPlotClick || onNoteClick ? (t, x, y) => {
             const hit = pills.current.find(p => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + 24);
             if (hit && onNoteClick) onNoteClick(hit.note); else onPlotClick?.(t);
@@ -106,13 +106,13 @@ export default function MultiLayerCanvas({
 
     useEffect(() => {
         yRange.current.ready = false;
-        setRange(viewFrom === undefined ? 'ALL' : 'VIEW');
+        setPickedRange(undefined);
     }, [m, viewFrom]);
     useEffect(() => {
         if (!viewRef) return;
         viewRef.current = () => {
             const { a, b } = visible(), eps = m.dt / 2, view: View = {};
-            if (a > m.t0 + eps) view.from = iso(a * 1000);
+            if (Math.abs(a - defaultFrom) > eps) view.from = iso(a * 1000);
             if (b < m.t1 - eps) view.to = iso(b * 1000);   // a window ending at the live edge keeps following it
             if (lines.length > 1 && sel !== null) view.focus = sel;
             return Object.keys(view).length ? view : undefined;
@@ -166,7 +166,7 @@ export default function MultiLayerCanvas({
         const level = anchorLevel(m, lines);
         // A date about every 70px of the visible window (not geometry's coarser ~90px ones)
         const xTicks = timeTicks(a, b, Math.max(2, Math.floor((g.r - g.l) / 70))).map(k => ({ left: g.x(k.t), label: k.label })).filter(k => k.left > g.l + 20 && k.left < g.r - 20);
-        const yTicks = m.kind === 'pct' || sel === null ? g.yTicks : priceTicks(g, lines[activeIdx].c[0], H);   // % for pct or none selected, else round prices of the focused series
+        const yTicks = sel === null || (m.kind === 'pct' && lines.length < 2) ? g.yTicks : priceTicks(g, lines[activeIdx].base, H);   // % with none selected, else round prices of the focused series
         const colors = lines.map(l => col(l.color)), main = sel === null ? ink : colors[sel];
         const w = variant === 'report' ? 2.75 : variant === 'heat' ? 2.25 : 2.5;
         const heat = variant === 'heat';
@@ -201,7 +201,7 @@ export default function MultiLayerCanvas({
             ctx.fillStyle = shade; ctx.fill(new Path2D(paths[activeIdx].area));
         } else if (isSeriesVariant(variant)) {
             drawOrder.forEach(i => {
-                const f = seriesFill(variant, i === sel, colors[i], ink);
+                const f = seriesFill(variant, i === sel, colors[i]);
                 if (!f) return;
                 if (f.kind === 'fade') {
                     const fade = ctx.createLinearGradient(0, g.top, 0, g.bottom);
@@ -223,8 +223,8 @@ export default function MultiLayerCanvas({
         drawOrder.forEach(i => {   // back to front so the focused series sits on top
             const on = i === sel, lit = on || sel === null;
             const s = isSeriesVariant(variant)
-                ? { ...seriesStroke(variant, on, colors[i], ink, dim), alpha: 1 }
-                : { color: heat && on ? heatStroke : colors[i], width: lit ? w : 1.5, alpha: lit ? 1 : 0.62, dash: lines[i].line === 'dotted' ? [1.5, 5] : [] };
+                ? { ...seriesStroke(variant, on, colors[i]), alpha: 1 }
+                : { color: heat && lit ? heatStroke : colors[i], width: lit ? w : 1.5, alpha: lit ? 1 : 0.62, dash: lines[i].line === 'dotted' ? [1.5, 5] : [] };
             ctx.setLineDash(s.dash);
             ctx.strokeStyle = s.color; ctx.lineWidth = s.width; ctx.globalAlpha = s.alpha;
             ctx.stroke(new Path2D(paths[i].d));
@@ -343,7 +343,7 @@ export default function MultiLayerCanvas({
 
     // A range tab picks the data window (the % values rebase to its first close) and eases the view to fill it
     const pick = (r: string) => {
-        setRange(r);
+        setPickedRange(r);
         fit((rangeFrom(m, r) - m.t0) / m.dt);
     };
 
@@ -364,10 +364,10 @@ export default function MultiLayerCanvas({
                 </div>
                 {showToolbar && (
                     <div className="pl-tools">
-                        {ranges.length > 1 && (
+                        {ranges.length > 0 && (
                             <div className="pl-seg" role="group" aria-label="Range">
                                 {ranges.map(r => (
-                                    <button key={r} type="button" aria-pressed={!zoomed && rangeFrom(m, r) === from} onClick={() => pick(r)}>{r}</button>
+                                    <button key={r} type="button" aria-pressed={!zoomed && Math.abs(rangeFrom(m, r) - from) < m.dt / 2} onClick={() => pick(r)}>{r}</button>
                                 ))}
                             </div>
                         )}
@@ -382,9 +382,9 @@ export default function MultiLayerCanvas({
                         <>
                             <span className="pl-sym"><span className="pl-dot" data-on={i === sel || undefined} style={{ '--c': l.color } as CSSProperties} />{l.image && <Image src={l.image} alt="" width={16} height={16} unoptimized />}{l.label}</span>
                             <span className="pl-figures">
-                                {sel !== null && <span className="pl-price">
+                                <span className="pl-price">
                                     <span className="pl-price-dim">{l.price.muted}</span>{l.price.strong}<span className="pl-price-dim">{l.price.tail}</span>
-                                </span>}
+                                </span>
                                 <span className="pl-change" style={{ color: l.change >= 0 ? 'var(--positive)' : 'var(--negative)' }}>{fmtPct(l.change)}</span>
                             </span>
                         </>

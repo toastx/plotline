@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Info, Link as LinkIcon, PanelLeft, Plus } from 'lucide-react';
+import { useWallet } from '@solana/wallet-adapter-react';
 import type { ChartData, ChartSpec, PreviewResponse, SeriesSpec, View } from '@plotline/types';
 import MultiLayerCanvas from '@/components/dashboard/MultiLayerCanvas';
 import SiteHeader from '@/components/site/SiteHeader';
@@ -11,12 +12,11 @@ import { CountdownRing } from '@/components/ui/share';
 import { useAccount } from '@/lib/account';
 import { ApiFailure, createChart, isAbort, previewChart } from '@/lib/client-api';
 import { limitTokens, replaceName, tokensIn } from '@/lib/prompt-fix';
-import { MAX_SERIES, dataKey, describeToken, fitRange, iso, noteIndices, requestSpec, seriesFrom, setAside } from '@/lib/spec-edit';
+import { MAX_SERIES, dataKey, describeToken, fitRange, iso, noteIndices, requestSpec, seriesFrom } from '@/lib/spec-edit';
 import { ChartSkeleton, StageError, StageNote, UnavailableNotice } from './ChartStage';
 import ShareSheet, { type Shared } from './ShareSheet';
 import { RATIO } from '@/lib/charts/layout';
 import AnnotationsDrawer, { type NoteView } from './AnnotationsDrawer';
-import ThesisPanel from './ThesisPanel';
 import SpecChips, { type Edit, type OpenKey } from './SpecChips';
 import StatPanes from './StatPanes';
 import StatsStrip, { MAX_PANES, type HoverMode } from './StatsStrip';
@@ -69,6 +69,8 @@ export type FlipFrom = { left: number; top: number; width: number; height: numbe
 export default function Builder({ initialPrompt = '', onHome, flipFrom }: { initialPrompt?: string; onHome?: () => void; flipFrom?: FlipFrom }) {
     const account = useAccount();
     const { auth, me, refreshMe, setSignInOpen } = account;
+    const { publicKey } = useWallet();
+    const connectedWallet = publicKey?.toBase58() ?? me?.wallet ?? undefined;
     const [typed, setTyped] = useState(initialPrompt);
     const [spec, setSpec] = useState<ChartSpec | null>(null);                                    // the editable spec
     const [shown, setShown] = useState<{ spec: ChartSpec; data: ChartData } | null>(null);       // last good preview
@@ -167,7 +169,16 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
         setShown({ spec: r.spec, data: r.data });
         setWarnings(r.warnings);
         setPreviewedKey(dataKey(adopt || !sent ? r.spec : sent));
-        if (adopt) setSpec(adoptSpec(r.spec));
+        if (adopt) {
+            const first = r.spec.series[0];
+            const base = adoptSpec(r.spec);
+            if (connectedWallet && !base.wallet && first) {
+                setSpec({ ...base, wallet: { address: connectedWallet, token: first.kind === 'onchain' ? first.address : first.id } });
+                setEdits(n => n + 1);
+            } else {
+                setSpec(base);
+            }
+        }
         setError(null);
         setDown(null);
         setLoading(false);
@@ -355,13 +366,12 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
     const marks = useMemo(() => fixes.map(f => ({ from: f.from, to: f.options[f.chosen].label })), [fixes]);
     const guess = useMemo(() => tokensIn(typed).slice(0, MAX_SERIES).map(t => t.text.replace(/^\$/, '').toUpperCase()), [typed]);
     const notesOpen = open === 'notes' && !locked && !thinking && !!chartSpec && !!shown;   // the drawer is beside the card: the stage makes room
-    const thesisOn = !!chartSpec && !!shown && !thinking && (!locked || !!spec?.aside);   // also beside the card, in the drawer's column
     const hasNotes = (fixes.length > 0 || suggested || overflow.length > 0) && !thinking;
     const slotOpen = hasNotes;
-    const walletEmpty = !!(spec?.wallet && shown && (shown.data.wallet?.trades.length ?? 0) === 0 && !loading && !thinking);
+    const walletEmpty = !!(spec?.wallet && shown && shown.data.wallet !== undefined && shown.data.wallet.trades.length === 0 && !loading && !thinking);
     const lastAt = shown ? new Date(shown.data.generated_at * 1000).toISOString().slice(11, 16) : undefined;
     const prices = shown?.data.series.map(s => ({ label: s.label, price: s.candles[s.candles.length - 1][4] })) ?? [];
-    const walletToken = spec?.wallet ? spec.series.find(s => s.kind === 'onchain' && s.address === spec.wallet?.token)?.label ?? 'token' : '';
+    const walletToken = spec?.wallet ? spec.series.find(s => (s.kind === 'onchain' ? s.address : s.id) === spec.wallet?.token)?.label ?? 'token' : '';
 
     const widen = () => edit(s => {
         const span = (s.range.to ? Date.parse(s.range.to) : Date.now()) - Date.parse(s.range.from);
@@ -444,7 +454,7 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
 
                 <div ref={belowRef} className="bld-below" data-in={entered || undefined}>
                 {/* The stage takes the height the rest leaves; the fit box is the card, as large as fits both ways at the chart's aspect */}
-                <div className="bld-stage" data-notes={notesOpen || undefined} data-thesis={thesisOn || undefined} style={{ '--ratio': RATIO[spec?.aspect ?? '16:9'] } as CSSProperties}>
+                <div className="bld-stage" data-notes={notesOpen || undefined} style={{ '--ratio': RATIO[spec?.aspect ?? '16:9'] } as CSSProperties}>
                 <div ref={fitRef} className="bld-fit">
                 {thinking || (!chartSpec && !error) ? (
                     <ChartSkeleton loading={thinking || loading} done={arrived} tokens={guess} found={arrived && shown ? shown.spec.series.map(x => x.label) : []} />
@@ -456,7 +466,6 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
                                     animateIn={skelOut} maxWidth="none" viewRef={viewRef} {...editable}
                                     belowPlot={spec ? <StatPanes panes={panes} stats={stats} spec={spec} data={shown.data} onRemove={togglePane} /> : undefined} />
                             </div>
-                            {spec && thesisOn && <ThesisPanel value={spec.aside ?? ''} onChange={v => edit(s => setAside(s, v))} locked={locked} />}
                             {spec && <AnnotationsDrawer open={notesOpen} spec={spec} data={shown.data} edit={edit} onClose={() => setOpen(null)} view={noteView} onView={setNoteView} />}
                         </div>
                         {skelOut && <div className="bld-skel-out" data-out={skelFade || undefined}><ChartSkeleton complete loading={false} found={shown.spec.series.map(x => x.label)} /></div>}
@@ -480,7 +489,7 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
 
                 {!spec || thinking ? <div aria-hidden style={{ height: 32, flex: 'none' }} /> : (
                     <div inert={locked} style={{ animation: 'pl-lnd-in var(--dur-xfade) var(--ease-enter) both', ...lockStyle }}>
-                        <SpecChips spec={spec} data={shown?.data} edit={edit} open={open} setOpen={setOpen} maxNote={maxNote} onMaxNote={setMaxNote} stats={{ on: statsOn, onToggle: () => setStatsOn(v => !v) }} />
+                        <SpecChips spec={spec} data={shown?.data} edit={edit} open={open} setOpen={setOpen} maxNote={maxNote} onMaxNote={setMaxNote} stats={{ on: statsOn, onToggle: () => setStatsOn(v => !v) }} connectedWallet={connectedWallet} />
                     </div>
                 )}
                 {warnings.length > 0 && (

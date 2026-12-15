@@ -130,7 +130,15 @@ since_anchor_pcts: Array<number | null>, volume_24h: number, };
 /**
  * Computed, cached, never stored.
  */
-export type ChartData = { resolution: Resolution, series: Array<SeriesData>, anchor?: AnchorData, events: Array<EventData>, wallet?: WalletData, stats: Stats, generated_at: number, };
+export type ChartData = { 
+/**
+ * Always hourly: candles reach back at least a year before `range.to`, past the requested range.
+ */
+resolution: Resolution, 
+/**
+ * Unix seconds of `spec.range.from`: where the canvas opens; earlier candles are history to pan into.
+ */
+view_from: number, series: Array<SeriesData>, anchor?: AnchorData, events: Array<EventData>, wallet?: WalletData, stats: Stats, generated_at: number, };
 
 /**
  * Body of `POST /v1/charts/preview`: exactly one of `prompt` or `spec`.

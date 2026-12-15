@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { AlignLeft, Calendar, ChartColumn, MapPin, MessageSquare, Palette, Plus, Wallet } from 'lucide-react';
-import type { AnchorKind, Aspect, ChartData, ChartSpec, LineStyle, SeriesSpec, SeriesTheme, ThemeMode, TokenResult, Variant } from '@plotline/types';
+import { AlignLeft, Calendar, ChartColumn, MessageSquare, Palette, Plus, Wallet } from 'lucide-react';
+import type { Aspect, ChartData, ChartSpec, LineStyle, SeriesSpec, SeriesTheme, ThemeMode, TokenResult, Variant } from '@plotline/types';
 import { Button, Chip, TextField, TokenLogo } from '@/components/ui/core';
 import { AccentPicker, DateRangePicker, SegmentedControl, Toggle } from '@/components/ui/forms';
 import { Popover, TokenSearch, useDismiss, type TokenOption } from '@/components/ui/overlays';
@@ -11,15 +11,15 @@ import { fmtDay } from '@/lib/charts/model';
 import { resolveSeriesStyles } from '@/lib/charts/plotline';
 import { renderPlotlineSvg, themeColors } from '@/lib/charts/plotline-svg';
 import { useConnectWallet } from '@/lib/auth';
-import { THESIS_ID } from './ThesisPanel';
+import ThesisPanel from './ThesisPanel';
 import { ApiFailure, isAbort, searchTokens } from '@/lib/client-api';
 import {
-    BASE58, MAX_SERIES, PRESET_DAYS, THEME_NAMES, VARIANT_NAMES, daysAgo, fitRange, midpoint, presetOf, rangeLabel, sameSeries, describeToken, seriesFrom, seriesKey, setCandles, without,
+    BASE58, MAX_SERIES, PRESET_DAYS, THEME_NAMES, VARIANT_NAMES, daysAgo, fitRange, presetOf, rangeLabel, sameSeries, describeToken, seriesFrom, seriesKey, setAside, setCandles, without,
 } from '@/lib/spec-edit';
 
 export type Edit = (fn: (s: ChartSpec) => ChartSpec) => void;
 /** `notes` opens outside the chip row (the annotations drawer). */
-export type OpenKey = 'style' | 'range' | 'anchor' | 'notes' | 'wallet' | 'theme' | 'add' | `swap:${number}` | null;
+export type OpenKey = 'style' | 'range' | 'thesis' | 'notes' | 'wallet' | 'theme' | 'add' | `swap:${number}` | null;
 
 const VARIANTS = Object.keys(VARIANT_NAMES) as Variant[];
 const THEME_OPTIONS = (Object.keys(THEME_NAMES) as ThemeMode[]).map(value => ({ value, label: THEME_NAMES[value] }));
@@ -31,18 +31,6 @@ const popW = (n: number) => `min(${n}px, calc(100vw - 32px))`;
 const GLYPH: Record<Aspect, [number, number]> = { '16:9': [16, 9], '4:3': [16, 12], '1:1': [12, 12] };
 const ASPECT_OPTIONS = ASPECTS.map(value => ({ value, label: <span className="bld-aspect"><i style={{ width: GLYPH[value][0], height: GLYPH[value][1] }} />{value}</span> }));
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
-
-/** Whether the element with this id has focus (the thesis panel owns the editor, so the chip row listens at the document). */
-function useFocusWithin(id: string) {
-    const [on, setOn] = useState(false);
-    useEffect(() => {
-        const track = (e: FocusEvent) => setOn(e.type === 'focusin' && (e.target as Element | null)?.id === id);
-        document.addEventListener('focusin', track);
-        document.addEventListener('focusout', track);
-        return () => { document.removeEventListener('focusin', track); document.removeEventListener('focusout', track); };
-    }, [id]);
-    return on;
-}
 
 /** Token rows from the API. Typed text goes to GET /v1/tokens/search (debounced, cancelled when superseded). */
 function TokenMenu({ selected, onPick }: { selected: SeriesSpec[]; onPick: (s: SeriesSpec) => void }) {
@@ -86,11 +74,11 @@ function StyleMenu({ spec, data, edit, onClose }: { spec: ChartSpec; data?: Char
     );
 }
 
-function WalletMenu({ spec, edit }: { spec: ChartSpec; edit: Edit }) {
-    const [addr, setAddr] = useState(spec.wallet?.address ?? '');
-    useEffect(() => setAddr(spec.wallet?.address ?? ''), [spec.wallet?.address]);
-    const onchain = spec.series.flatMap(x => (x.kind === 'onchain' ? [x] : []));
-    const token = spec.wallet?.token ?? onchain[0]?.address;
+function WalletMenu({ spec, edit, connectedWallet }: { spec: ChartSpec; edit: Edit; connectedWallet?: string }) {
+    const [addr, setAddr] = useState(spec.wallet?.address ?? connectedWallet ?? '');
+    useEffect(() => setAddr(spec.wallet?.address ?? connectedWallet ?? ''), [spec.wallet?.address, connectedWallet]);
+    const tokens = spec.series.map(x => ({ value: x.kind === 'onchain' ? x.address : x.id, label: x.label }));
+    const token = spec.wallet?.token ?? tokens[0]?.value;
     const [walletError, setWalletError] = useState<string>();
     const connectWallet = useConnectWallet();
     const ok = BASE58.test(addr.trim());
@@ -102,21 +90,15 @@ function WalletMenu({ spec, edit }: { spec: ChartSpec; edit: Edit }) {
     };
     return (
         <Popover width={popW(340)} title="Wallet trades" padding={16} label="Wallet trades">
-            {onchain.length === 0
-                ? <p style={{ margin: 0, font: '400 14px/20px var(--font-sans)', color: 'var(--text-secondary)' }}>Needs a Solana token. CEX coins have no wallet trades.</p>
-                : (
-                    <>
-                        <TextField mono size="sm" icon={Wallet} placeholder="Solana wallet address" spellCheck={false} value={addr} aria-label="Wallet address"
-                            error={walletError ?? (addr.trim() && !ok ? 'A Solana address is 32 to 44 characters. Not applied yet.' : undefined)}
-                            onChange={e => { setWalletError(undefined); setAddr(e.target.value); commit(e.target.value, token); }} />
-                        <Button variant="secondary" size="sm" icon={Wallet} onClick={() => connectWallet().then(({ address: a }) => { setWalletError(undefined); setAddr(a); commit(a, token); }, e => setWalletError(e instanceof Error ? e.message : 'Could not connect the wallet.'))}>Use my wallet</Button>
-                        <label className="ui-field">
-                            <span className="ui-field-label">Token</span>
-                            <SegmentedControl fullWidth value={token ?? ''} onChange={v => commit(addr, v)} options={onchain.map(x => ({ value: x.address, label: x.label }))} />
-                        </label>
-                        <span style={{ font: '400 12px/16px var(--font-sans)', color: 'var(--text-tertiary)' }}>Buys and sells are drawn on the line, with the average buy price.</span>
-                    </>
-                )}
+            <TextField mono size="sm" icon={Wallet} placeholder="Solana wallet address" spellCheck={false} value={addr} aria-label="Wallet address"
+                error={walletError ?? (addr.trim() && !ok ? 'A Solana address is 32 to 44 characters. Not applied yet.' : undefined)}
+                onChange={e => { setWalletError(undefined); setAddr(e.target.value); commit(e.target.value, token); }} />
+            <Button variant="secondary" size="sm" icon={Wallet} onClick={() => connectWallet().then(({ address: a }) => { setWalletError(undefined); setAddr(a); commit(a, token); }, e => setWalletError(e instanceof Error ? e.message : 'Could not connect the wallet.'))}>Use my wallet</Button>
+            <label className="ui-field">
+                <span className="ui-field-label">Token</span>
+                <SegmentedControl fullWidth value={token ?? ''} onChange={v => commit(addr, v)} options={tokens} />
+            </label>
+            <span style={{ font: '400 12px/16px var(--font-sans)', color: 'var(--text-tertiary)' }}>Buys and sells are drawn on the line (using the Solana DEX market for CEX coins when available).</span>
         </Popover>
     );
 }
@@ -134,7 +116,7 @@ function RangeMenu({ spec, edit, onClose }: { spec: ChartSpec; edit: Edit; onClo
 }
 
 /** The spec as a row of chips. Each opens its popover; every change goes through `edit` (which re-previews). */
-export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, onMaxNote, stats }: {
+export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, onMaxNote, stats, connectedWallet }: {
     spec: ChartSpec;
     /** The chart's data, for the style previews. */
     data?: ChartData;
@@ -146,9 +128,10 @@ export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, on
     onMaxNote: (v: boolean) => void;
     /** The Stats chip, shown only when given: `on` while the stats strip is open. */
     stats?: { on: boolean; onToggle: () => void };
+    /** Connected Solana wallet address, if any. */
+    connectedWallet?: string;
 }) {
     const ref = useDismiss<HTMLDivElement>(open !== null && open !== 'notes', () => setOpen(null)); // the drawer lives outside the chips and closes itself
-    const noteFocused = useFocusWithin(THESIS_ID);
     const toggle = (k: Exclude<OpenKey, null>) => setOpen(open === k ? null : k);
     const pop = (k: OpenKey, node: ReactNode, align: 'left' | 'right' = 'left') => open === k && (
         <div className="bld-pop" data-align={align}>{node}</div>
@@ -161,9 +144,9 @@ export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, on
             series,
             theme: s.theme.series ? { ...s.theme, series: s.theme.series.slice(0, series.length) } : s.theme,
         };
-        // The wallet overlay needs its token among the onchain series; candles draw one token only
+        // The wallet overlay needs its token among the charted series; candles draw one token only
         const kept = series.length > 1 ? setCandles(next, false) : next;
-        return s.wallet && !series.some(x => x.kind === 'onchain' && x.address === s.wallet?.token) ? without(kept, 'wallet') : kept;
+        return s.wallet && !series.some(x => (x.kind === 'onchain' ? x.address : x.id) === s.wallet?.token) ? without(kept, 'wallet') : kept;
     });
     const pick = (s: SeriesSpec) => {
         const at = open;
@@ -187,8 +170,6 @@ export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, on
             },
         };
     });
-    const anchor = spec.anchor;
-    const anchorWord = (k: AnchorKind) => (k === 'called' ? 'Shared' : 'Published');
 
     return (
         <div ref={ref} className="bld-chips">
@@ -211,21 +192,17 @@ export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, on
 
             <Chip icon={MessageSquare} label={spec.annotations.length ? String(spec.annotations.length) : '+'} active={open === 'notes'} onClick={() => toggle('notes')} title="Annotations" />
 
-            <Chip icon={AlignLeft} label="Note" active={noteFocused || !!spec.aside} onClick={() => document.getElementById(THESIS_ID)?.focus()} title="Edit the thesis beside the chart" />
+            {wrap(
+                <Chip icon={AlignLeft} label="Thesis" active={open === 'thesis' || !!spec.aside} onClick={() => toggle('thesis')}
+                    onRemove={spec.aside ? () => edit(s => setAside(s, '')) : undefined} title="Add or edit the chart thesis" />,
+                'thesis',
+                <Popover width={popW(380)} title="Thesis" onClose={() => setOpen(null)} padding={16}>
+                    <ThesisPanel value={spec.aside ?? ''} onChange={v => edit(s => setAside(s, v))} />
+                </Popover>,
+            )}
             {stats && <Chip icon={ChartColumn} label="Stats" active={stats.on} onClick={stats.onToggle} title="Show stats under the chart" />}
 
-            {wrap(<Chip icon={MapPin} label={anchor ? `${anchorWord(anchor.kind)} · ${fmtDay(Date.parse(anchor.at) / 1000)}` : '+'} caret={!!anchor} active={open === 'anchor'} onClick={() => toggle('anchor')} />, 'anchor', (
-                <Popover width={popW(320)} title="Anchor" onClose={() => setOpen(null)} padding={16}>
-                    <SegmentedControl<AnchorKind | 'none'> fullWidth value={anchor?.kind ?? 'none'} options={[{ value: 'none', label: 'None' }, { value: 'called', label: 'Shared' }, { value: 'published', label: 'Published' }]}
-                        onChange={k => edit(s => (k === 'none' ? without(s, 'anchor') : { ...s, anchor: { kind: k, at: s.anchor?.at ?? midpoint(s.range) } }))} />
-                    {anchor && <TextField size="sm" type="datetime-local" aria-label="Anchor time (UTC)" mono value={anchor.at.slice(0, 16)} onChange={e => e.target.value && edit(s => (s.anchor ? { ...s, anchor: { ...s.anchor, at: `${e.target.value}:00Z` } } : s))} />}
-                    <span style={{ font: '400 14px/20px var(--font-sans)', color: 'var(--text-secondary)' }}>
-                        {anchor?.kind === 'published' ? 'Marks the day your article went live. Times are UTC.' : 'Measures the move from this moment. Times are UTC.'}
-                    </span>
-                </Popover>
-            ))}
-
-            {wrap(<Chip icon={Wallet} label={spec.wallet ? short(spec.wallet.address) : '+'} active={!!spec.wallet || open === 'wallet'} onClick={() => toggle('wallet')} onRemove={spec.wallet ? () => edit(s => without(s, 'wallet')) : undefined} />, 'wallet', <WalletMenu spec={spec} edit={edit} />, 'right')}
+            {wrap(<Chip icon={Wallet} label={spec.wallet ? short(spec.wallet.address) : '+'} active={!!spec.wallet || open === 'wallet'} onClick={() => toggle('wallet')} onRemove={spec.wallet ? () => edit(s => without(s, 'wallet')) : undefined} />, 'wallet', <WalletMenu spec={spec} edit={edit} connectedWallet={connectedWallet} />, 'right')}
             <i className="bld-sep" aria-hidden />
 
             {wrap(<Chip icon={Palette} label={VARIANT_NAMES[spec.variant]} caret active={open === 'style'} onClick={() => toggle('style')} />, 'style', <StyleMenu spec={spec} data={data} edit={edit} onClose={() => setOpen(null)} />, 'right')}
@@ -243,7 +220,7 @@ export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, on
                                 <div key={seriesKey(s)} style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: i ? 10 : 2, borderTop: i ? '1px solid var(--border-hairline)' : undefined }}>
                                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, font: '500 13px/18px var(--font-sans)' }}>
-                                            <svg width="20" height="8" aria-hidden><line x1="1" x2="19" y1="4" y2="4" stroke={st.color} strokeWidth="2.5" strokeLinecap="round" strokeDasharray={st.line === 'dotted' ? '1.5 5' : undefined} /></svg>
+                                            <svg width="20" height="8" aria-hidden><line x1="1" x2="19" y1="4" y2="4" stroke={spec.variant === 'heat' ? 'currentColor' : st.color} strokeWidth="2.5" strokeLinecap="round" strokeDasharray={st.line === 'dotted' ? '1.5 5' : undefined} /></svg>
                                             {s.label}
                                         </span>
                                         <div role="radiogroup" aria-label={`${s.label} line style`} className="ui-seg" style={{ padding: 2 }}>
@@ -255,7 +232,7 @@ export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, on
                                             ))}
                                         </div>
                                     </div>
-                                    <AccentPicker compact value={st.color} onChange={color => editSeriesTheme(i, { color })} />
+                                    {spec.variant !== 'heat' && <AccentPicker compact value={st.color} onChange={color => editSeriesTheme(i, { color })} />}
                                 </div>
                             );
                         })}

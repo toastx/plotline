@@ -11,69 +11,22 @@ use moka::{Expiry, future::Cache};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{
-    error::AppError,
-    types::{Candle, Resolution},
-};
+use crate::{error::AppError, types::Candle};
 
 const BASE_URL: &str = "https://pro-api.coingecko.com/api/v3";
 const SEARCH_TTL: Duration = Duration::from_secs(600);
 const COIN_TTL: Duration = Duration::from_secs(3_600);
 const WALLET_TTL: Duration = Duration::from_secs(60);
-const MAX_PAGES: usize = 8;
-const MAX_CANDLES: i64 = 3_000;
-/// `/ohlc/range` allows at most 31 days of hourly or 180 days of daily candles per request.
-const HOURLY_CHUNK_SECS: i64 = 31 * 86_400;
-const DAILY_CHUNK_SECS: i64 = 180 * 86_400;
-
-impl Resolution {
-    /// Candle width in seconds.
-    pub fn secs(self) -> i64 {
-        match self {
-            Self::M15 => 900,
-            Self::Hour => 3_600,
-            Self::H4 => 14_400,
-            Self::Day => 86_400,
-        }
-    }
-
-    /// Picks the finest resolution that keeps a range within [`MAX_CANDLES`].
-    pub fn pick(span_secs: i64) -> Self {
-        [Self::M15, Self::Hour, Self::H4]
-            .into_iter()
-            .find(|r| span_secs / r.secs() <= MAX_CANDLES)
-            .unwrap_or(Self::Day)
-    }
-
-    /// Resolution of CEX coin candles: hourly while that stays within [`MAX_CANDLES`], else daily.
-    pub fn pick_coin(span_secs: i64) -> Self {
-        if span_secs / Self::Hour.secs() <= MAX_CANDLES {
-            Self::Hour
-        } else {
-            Self::Day
-        }
-    }
-
-    /// OHLCV `(timeframe, aggregate)` path/query parameters.
-    fn onchain_params(self) -> (&'static str, u32) {
-        match self {
-            Self::M15 => ("minute", 15),
-            Self::Hour => ("hour", 1),
-            Self::H4 => ("hour", 4),
-            Self::Day => ("day", 1),
-        }
-    }
-}
+/// Charts are hourly throughout: both feeds have hourly candles for the whole 2-year range.
+pub const HOUR_SECS: i64 = 3_600;
+/// 1000 hourly candles per OHLCV page: 18 pages cover the 2-year maximum (17 520 candles).
+const MAX_PAGES: usize = 18;
+/// `/ohlc/range` allows at most 31 days of hourly candles per request.
+const CHUNK_SECS: i64 = 31 * 86_400;
 
 /// Cache TTL for a response whose newest requested instant is `end_ts` (§6).
-pub fn ttl(end_ts: i64, now_ts: i64, res: Resolution) -> Duration {
-    if end_ts < now_ts - 2 * 86_400 {
-        Duration::from_secs(24 * 3_600)
-    } else if res == Resolution::Day {
-        Duration::from_secs(15 * 60)
-    } else {
-        Duration::from_secs(60)
-    }
+pub fn ttl(end_ts: i64, now_ts: i64) -> Duration {
+    Duration::from_secs(if end_ts < now_ts - 2 * 86_400 { 24 * 3_600 } else { 60 })
 }
 
 #[derive(Clone)]
@@ -292,22 +245,20 @@ impl CoinGecko {
         address: &str,
         from: i64,
         to: i64,
-        res: Resolution,
         now: i64,
     ) -> Result<Fetched, AppError> {
-        let (timeframe, aggregate) = res.onchain_params();
-        let path = format!("/onchain/networks/{network}/tokens/{address}/ohlcv/{timeframe}");
+        let path = format!("/onchain/networks/{network}/tokens/{address}/ohlcv/hour");
         let mut all = Vec::new();
         let mut before = to;
         for _ in 0..MAX_PAGES {
             let query = [
-                ("aggregate", aggregate.to_string()),
+                ("aggregate", "1".into()),
                 ("before_timestamp", before.to_string()),
                 ("limit", "1000".into()),
                 // Explicit: `token` would price in the pool's quote token (SOL, say), not USD.
                 ("currency", "usd".into()),
             ];
-            let body = self.get(&path, &query, ttl(before, now, res)).await?;
+            let body = self.get(&path, &query, ttl(before, now)).await?;
             let page = parse_ohlcv(&body)?;
             let Some(oldest) = page.iter().map(|c| c.0).min() else {
                 break;
@@ -318,45 +269,34 @@ impl CoinGecko {
             }
             before = oldest - 1;
         }
-        let candles = finish(all, from, res);
+        let candles = finish(all, from);
         Ok(Fetched {
             volume_24h: trailing_volume(&candles),
             candles,
         })
     }
 
-    /// CEX coin candles from `ohlc/range` (hourly or daily per `res`), chunked to the API limits.
+    /// Hourly CEX coin candles from `ohlc/range`, chunked to the API limit.
     /// The endpoint has no volume, so `v` and `volume_24h` are 0 (the builder fills `volume_24h` from [`Self::coin_volumes`]).
-    pub async fn coin_candles(
-        &self,
-        id: &str,
-        from: i64,
-        to: i64,
-        res: Resolution,
-        now: i64,
-    ) -> Result<Fetched, AppError> {
+    pub async fn coin_candles(&self, id: &str, from: i64, to: i64, now: i64) -> Result<Fetched, AppError> {
         let path = format!("/coins/{id}/ohlc/range");
-        let (interval, chunk) = match res {
-            Resolution::Day => ("daily", DAILY_CHUNK_SECS),
-            _ => ("hourly", HOURLY_CHUNK_SECS),
-        };
-        let pages = (from..to).step_by(chunk as usize).map(|start| {
-            let end = (start + chunk).min(to);
+        let pages = (from..to).step_by(CHUNK_SECS as usize).map(|start| {
+            let end = (start + CHUNK_SECS).min(to);
             let query = [
                 ("vs_currency", "usd".to_owned()),
                 ("from", start.to_string()),
                 ("to", end.to_string()),
-                ("interval", interval.to_owned()),
+                ("interval", "hourly".into()),
             ];
             let path = &path;
             async move {
-                let body = self.get(path, &query, ttl(end, now, res)).await?;
+                let body = self.get(path, &query, ttl(end, now)).await?;
                 parse_ohlc(&body)
             }
         });
         let all = try_join_all(pages).await?.concat();
         Ok(Fetched {
-            candles: finish(all, from, res),
+            candles: finish(all, from),
             volume_24h: 0.0,
         })
     }
@@ -414,10 +354,10 @@ struct MarketRow {
 }
 
 /// Sorts ascending, drops duplicate timestamps and candles that end before `from`.
-fn finish(mut candles: Vec<Candle>, from: i64, res: Resolution) -> Vec<Candle> {
+fn finish(mut candles: Vec<Candle>, from: i64) -> Vec<Candle> {
     candles.sort_by_key(|c| c.0);
     candles.dedup_by_key(|c| c.0);
-    candles.retain(|c| c.0 + res.secs() > from);
+    candles.retain(|c| c.0 + HOUR_SECS > from);
     candles
 }
 
@@ -470,25 +410,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picker_boundaries() {
-        let d = 86_400;
-        assert_eq!(Resolution::pick(31 * d), Resolution::M15);
-        assert_eq!(Resolution::pick(32 * d), Resolution::Hour);
-        assert_eq!(Resolution::pick(125 * d), Resolution::Hour);
-        assert_eq!(Resolution::pick(126 * d), Resolution::H4);
-        assert_eq!(Resolution::pick(500 * d), Resolution::H4);
-        assert_eq!(Resolution::pick(501 * d), Resolution::Day);
-    }
-
-    #[test]
     fn ttl_tiers() {
         let now = 1_800_000_000;
-        assert_eq!(
-            ttl(now - 3 * 86_400, now, Resolution::Hour),
-            Duration::from_secs(86_400)
-        );
-        assert_eq!(ttl(now, now, Resolution::Hour), Duration::from_secs(60));
-        assert_eq!(ttl(now, now, Resolution::Day), Duration::from_secs(900));
+        assert_eq!(ttl(now - 3 * 86_400, now), Duration::from_secs(86_400));
+        assert_eq!(ttl(now, now), Duration::from_secs(60));
     }
 
     #[test]
@@ -511,13 +436,6 @@ mod tests {
     }
 
     #[test]
-    fn picks_coin_resolution() {
-        let d = 86_400;
-        assert_eq!(Resolution::pick_coin(125 * d), Resolution::Hour);
-        assert_eq!(Resolution::pick_coin(126 * d), Resolution::Day);
-    }
-
-    #[test]
     fn parses_ohlc_fixture_with_zero_volume() {
         let body: Value = serde_json::from_str(include_str!("../../../fixtures/ohlc.json")).unwrap();
         assert_eq!(
@@ -535,13 +453,14 @@ mod tests {
         let cg = crate::testutil::mock_coingecko().await;
         let (d, now) = (86_400, 1_800_000_000);
         // 40 hourly days: the mock rejects >31 days, so this needs 2 chunks sharing a boundary candle.
-        let h = cg.coin_candles("bonk", 0, 40 * d, Resolution::Hour, now).await.unwrap();
+        let h = cg.coin_candles("bonk", 0, 40 * d, now).await.unwrap();
         assert_eq!(h.candles.len(), 40 * 24 + 1);
         assert!(h.candles.windows(2).all(|w| w[1].0 - w[0].0 == 3_600));
         assert!(h.candles.iter().all(|c| c.5 == 0.0 && c.1 != c.4));
         assert_eq!(h.volume_24h, 0.0);
-        let day = cg.coin_candles("bonk", 0, 400 * d, Resolution::Day, now).await.unwrap();
-        assert_eq!(day.candles.len(), 401);
+        // A year needs 12 chunks.
+        let year = cg.coin_candles("bonk", 0, 365 * d, now).await.unwrap();
+        assert_eq!(year.candles.len(), 365 * 24 + 1);
     }
 
     #[test]

@@ -71,8 +71,8 @@
 .pl-card[data-variant="curve"] .pl-figures { flex-direction: column-reverse; gap: 4px; }
 .pl-card[data-variant="curve"] .pl-change { font: 400 36px/40px var(--font-sans); letter-spacing: -1px; }
 .pl-card[data-variant="curve"] .pl-price { font: 400 14px/20px var(--font-sans); letter-spacing: 0; color: var(--text-tertiary); }
-.pl-card[data-variant="bench"] .pl-dot { width: 16px; height: 0; border-radius: 0; background: none; border-top: 2px dashed var(--text-tertiary); }
-.pl-card[data-variant="bench"] .pl-dot[data-on] { border-top: 2px solid var(--text-primary); }
+.pl-card[data-variant="bench"] .pl-dot { width: 16px; height: 0; border-radius: 0; background: none; border-top: 2px dashed var(--c); }
+.pl-card[data-variant="bench"] .pl-dot[data-on] { border-top: 2px solid var(--c); }
 
 /* ---------- hover + toolbar ---------- */
 .pl-card--clear { background: transparent; border-color: transparent; }

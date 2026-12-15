@@ -6,13 +6,23 @@ use sqlx::PgPool;
 
 use super::{logos, validate::validate};
 use crate::{
-    api::coingecko::{CoinGecko, Fetched, wallet},
+    api::coingecko::{CoinGecko, Fetched, HOUR_SECS, wallet},
     error::AppError,
     types::{
-        AnchorData, AnchorSpec, Annotation, Candle, ChartData, ChartSpec, EventData, Resolution, SeriesData,
-        SeriesSpec, Stats, WalletData,
+        AnchorData, AnchorSpec, Annotation, Candle, ChartData, ChartSpec, EventData, Range, Resolution, SeriesData,
+        SeriesSpec, Stats, WalletData, WalletSpec,
     },
 };
+
+/// Candles reach back at least this far before `range.to`, like a trading platform's chart.
+const MIN_HISTORY_SECS: i64 = 365 * 86_400;
+
+/// Start of the loaded candles: `range.from`, or a year before `range.to` if that is earlier,
+/// floored to UTC midnight so the chunk boundaries (and cache keys) hold all day.
+pub fn load_from(range: &Range, now: DateTime<Utc>) -> i64 {
+    let to = range.to.unwrap_or(now).timestamp();
+    range.from.timestamp().min(to - MIN_HISTORY_SECS).div_euclid(86_400) * 86_400
+}
 
 /// Validates `spec`, fetches every series (and the wallet overlay) concurrently and assembles
 /// the chart data. Logos come from `db` first (see [`logos`]). `frozen_anchors` (one per series, empty = none) replace the anchor prices read from the candles.
@@ -25,30 +35,43 @@ pub async fn build(
 ) -> Result<ChartData, AppError> {
     validate(spec, now)?;
     let (from, to, now_ts) = (
-        spec.range.from.timestamp(),
+        load_from(&spec.range, now),
         spec.range.to.unwrap_or(now).timestamp(),
         now.timestamp(),
     );
-    // CEX coin candles are hourly or daily only (5m is Enterprise-only), and all series share one resolution.
-    let res = if spec.series.iter().any(|s| matches!(s, SeriesSpec::Coin { .. })) {
-        Resolution::pick_coin(to - from)
-    } else {
-        Resolution::pick(to - from)
-    };
 
     let series = try_join_all(spec.series.iter().map(|s| async move {
         match s {
             SeriesSpec::Onchain { network, address, .. } => {
-                cg.onchain_candles(network, address, from, to, res, now_ts).await
+                cg.onchain_candles(network, address, from, to, now_ts).await
             }
-            SeriesSpec::Coin { id, .. } => cg.coin_candles(id, from, to, res, now_ts).await,
+            SeriesSpec::Coin { id, .. } => cg.coin_candles(id, from, to, now_ts).await,
         }
     }));
     let overlay = async {
-        match &spec.wallet {
-            Some(w) => wallet::fetch(cg, w, from, to).await.map(Some),
-            None => Ok(None),
-        }
+        let Some(w) = &spec.wallet else {
+            return Ok(None);
+        };
+        let is_coin = spec
+            .series
+            .iter()
+            .any(|s| matches!(s, SeriesSpec::Coin { id, .. } if *id == w.token));
+        let mint = if is_coin {
+            match cg.solana_mint(&w.token).await? {
+                Some(m) => m,
+                None if w.token == "solana" => "So11111111111111111111111111111111111111112".to_owned(),
+                None => return Ok(None),
+            }
+        } else {
+            w.token.clone()
+        };
+        let resolved = WalletSpec {
+            address: w.address.clone(),
+            token: mint,
+        };
+        wallet::fetch(cg, &resolved, spec.range.from.timestamp(), to)
+            .await
+            .map(Some)
     };
     let images = async { Ok(logos::for_series(cg, db, &spec.series).await) };
     // Same `ids` as the logo lookup, so the cached `/coins/markets` call serves both.
@@ -66,7 +89,7 @@ pub async fn build(
         first.volume_24h = volumes.get(id).copied().unwrap_or_default();
     }
 
-    assemble(spec, fetched, wallet, images, res, now, frozen_anchors)
+    assemble(spec, fetched, wallet, images, now, frozen_anchors)
 }
 
 /// Pure part of [`build`]: anchor, events and stats from already-fetched series.
@@ -75,7 +98,6 @@ fn assemble(
     fetched: Vec<Fetched>,
     wallet: Option<WalletData>,
     images: Vec<Option<String>>,
-    res: Resolution,
     now: DateTime<Utc>,
     frozen_anchors: &[Option<f64>],
 ) -> Result<ChartData, AppError> {
@@ -88,7 +110,8 @@ fn assemble(
         .anchor
         .as_ref()
         .and_then(|a| anchor_data(a, &fetched, frozen_anchors));
-    let stats = stats(&fetched, anchor.as_ref().map_or(&[], |a| &a.prices));
+    let view_from = spec.range.from.timestamp();
+    let stats = stats(&fetched, anchor.as_ref().map_or(&[], |a| &a.prices), view_from);
 
     let series = spec
         .series
@@ -107,10 +130,15 @@ fn assemble(
         .collect();
 
     Ok(ChartData {
-        resolution: res,
+        resolution: Resolution::Hour,
+        view_from,
         series,
         anchor,
-        events: events(&spec.annotations, spec.range.from, spec.range.to.unwrap_or(now)),
+        events: events(
+            &spec.annotations,
+            load_from(&spec.range, now),
+            spec.range.to.unwrap_or(now).timestamp(),
+        ),
         wallet,
         stats,
         generated_at: now.timestamp(),
@@ -144,11 +172,11 @@ fn anchor_data(a: &AnchorSpec, fetched: &[Fetched], frozen: &[Option<f64>]) -> O
     })
 }
 
-/// Annotations inside `[from, to]` as chart events.
-fn events(annotations: &[Annotation], from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<EventData> {
+/// Annotations inside `[from, to]` (unix seconds) as chart events.
+fn events(annotations: &[Annotation], from: i64, to: i64) -> Vec<EventData> {
     annotations
         .iter()
-        .filter(|a| a.at >= from && a.at <= to)
+        .filter(|a| (from..=to).contains(&a.at.timestamp()))
         .map(|a| EventData {
             t: a.at.timestamp(),
             label: a.label.clone(),
@@ -158,17 +186,31 @@ fn events(annotations: &[Annotation], from: DateTime<Utc>, to: DateTime<Utc>) ->
 }
 
 /// Stats of the first of the non-empty `fetched` series, whose candles ascend. `change_pct` runs
-/// first open → last close; `anchor_prices` (empty without an anchor) give each series' since-anchor %.
-fn stats(fetched: &[Fetched], anchor_prices: &[Option<f64>]) -> Stats {
+/// from the open of the first candle in the view (from `view_from`) to the last close, not over
+/// the extra history; `anchor_prices` (empty without an anchor) give each series' since-anchor %.
+fn stats(fetched: &[Fetched], anchor_prices: &[Option<f64>], view_from: i64) -> Stats {
     let last_of = |f: &Fetched| f.candles[f.candles.len() - 1].4;
     let since_anchor_pcts: Vec<_> = fetched
         .iter()
         .enumerate()
-        .map(|(i, f)| anchor_prices.get(i).copied().flatten().map(|p| (last_of(f) / p - 1.0) * 100.0))
+        .map(|(i, f)| {
+            anchor_prices
+                .get(i)
+                .copied()
+                .flatten()
+                .map(|p| (last_of(f) / p - 1.0) * 100.0)
+        })
         .collect();
+    // A series that ends before the view has no change in it: fall back to its last candle.
+    let first = &fetched[0].candles;
+    let view_open = first
+        .iter()
+        .find(|c| c.0 + HOUR_SECS > view_from)
+        .unwrap_or(&first[first.len() - 1])
+        .1;
     Stats {
         last: last_of(&fetched[0]),
-        change_pct: (last_of(&fetched[0]) / fetched[0].candles[0].1 - 1.0) * 100.0,
+        change_pct: (last_of(&fetched[0]) / view_open - 1.0) * 100.0,
         since_anchor_pct: since_anchor_pcts[0],
         since_anchor_pcts,
         volume_24h: fetched[0].volume_24h,
@@ -203,12 +245,12 @@ mod tests {
             candles: candles(),
             volume_24h: 18.0,
         }];
-        let s = stats(&f, &[Some(10.0)]);
+        let s = stats(&f, &[Some(10.0)], 0);
         assert_eq!(s.last, 15.0);
         assert!((s.change_pct - 50.0).abs() < 1e-9);
         assert!((s.since_anchor_pct.unwrap() - 50.0).abs() < 1e-9);
         assert_eq!(s.volume_24h, 18.0);
-        let none = stats(&f, &[]);
+        let none = stats(&f, &[], 0);
         assert!(none.since_anchor_pct.is_none() && none.since_anchor_pcts == [None]);
     }
 
@@ -254,16 +296,7 @@ mod tests {
             candles: candles(),
             volume_24h: 7.0,
         }];
-        let d = assemble(
-            &spec,
-            f,
-            None,
-            vec![None],
-            Resolution::Hour,
-            t("1970-01-01T04:00:00Z"),
-            &[],
-        )
-        .unwrap();
+        let d = assemble(&spec, f, None, vec![None], t("1970-01-01T04:00:00Z"), &[]).unwrap();
         assert_eq!(
             d.anchor,
             Some(AnchorData {
@@ -287,33 +320,13 @@ mod tests {
             candles: vec![],
             volume_24h: 7.0,
         }];
-        assert!(
-            assemble(
-                &spec,
-                empty,
-                None,
-                vec![None],
-                Resolution::Hour,
-                t("1970-01-01T04:00:00Z"),
-                &[]
-            )
-            .is_err()
-        );
+        assert!(assemble(&spec, empty, None, vec![None], t("1970-01-01T04:00:00Z"), &[]).is_err());
 
         let f = vec![Fetched {
             candles: candles(),
             volume_24h: 7.0,
         }];
-        let frozen = assemble(
-            &spec,
-            f,
-            None,
-            vec![None],
-            Resolution::Hour,
-            t("1970-01-01T04:00:00Z"),
-            &[Some(10.0)],
-        )
-        .unwrap();
+        let frozen = assemble(&spec, f, None, vec![None], t("1970-01-01T04:00:00Z"), &[Some(10.0)]).unwrap();
         assert_eq!(frozen.anchor.map(|a| a.price), Some(10.0));
         assert!((frozen.stats.since_anchor_pct.unwrap() - 50.0).abs() < 1e-9);
     }
@@ -363,16 +376,7 @@ mod tests {
                     volume_24h: 0.0,
                 },
             ];
-            assemble(
-                &spec,
-                f,
-                None,
-                vec![None, None],
-                Resolution::Hour,
-                t("1970-01-01T04:00:00Z"),
-                frozen,
-            )
-            .unwrap()
+            assemble(&spec, f, None, vec![None, None], t("1970-01-01T04:00:00Z"), frozen).unwrap()
         };
 
         // Frozen at publish: both prices come from the stored values, not the candles.
@@ -434,5 +438,111 @@ mod tests {
         // Coin primary: 24h volume from /coins/markets, candle volume stays 0.
         assert_eq!(data.stats.volume_24h, 5_000.0);
         assert!(data.series[0].candles.iter().all(|c| c.5 == 0.0));
+    }
+
+    /// A one-series spec over `from..now` (open-ended range).
+    fn live_spec(series: SeriesSpec, from: DateTime<Utc>) -> ChartSpec {
+        ChartSpec {
+            v: 1,
+            variant: Variant::Report,
+            title: "t".into(),
+            series: vec![series],
+            range: Range { from, to: None },
+            anchor: None,
+            annotations: vec![],
+            wallet: None,
+            theme: Theme::default(),
+            prompt: None,
+            aside: None,
+            aspect: Default::default(),
+            view: None,
+        }
+    }
+
+    #[test]
+    fn load_from_reaches_a_year_back_or_the_longer_range_floored_to_midnight() {
+        let t = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
+        let now = t("2026-12-15T10:00:00Z");
+        let day = 86_400;
+        let range = |from: &str, to: Option<&str>| Range {
+            from: t(from),
+            to: to.map(t),
+        };
+        // 3 months: a year before `now`, at midnight.
+        assert_eq!(
+            load_from(&range("2026-09-15T00:00:00Z", None), now),
+            t("2025-12-15T00:00:00Z").timestamp()
+        );
+        // Closed range: a year before its own `to`, not before `now`.
+        assert_eq!(
+            load_from(&range("2026-01-01T00:00:00Z", Some("2026-02-01T12:00:00Z")), now),
+            t("2025-02-01T00:00:00Z").timestamp()
+        );
+        // A range longer than a year keeps its start (floored).
+        let long = load_from(&range("2025-01-10T05:00:00Z", None), now);
+        assert_eq!(long, t("2025-01-10T00:00:00Z").timestamp());
+        assert_eq!(long % day, 0);
+    }
+
+    /// SOL vs ETH, last 3 months: a year of hourly candles per series, opened at the requested start.
+    #[tokio::test]
+    async fn coin_chart_loads_a_year_hourly_and_opens_at_the_requested_range() {
+        let t = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
+        let now = t("2026-12-15T10:00:00Z");
+        let from = t("2026-09-15T10:00:00Z");
+        let coin = |id: &str| SeriesSpec::Coin {
+            id: id.into(),
+            label: id.into(),
+        };
+        let mut spec = live_spec(coin("solana"), from);
+        spec.series.push(coin("ethereum"));
+        // Before the view but inside the loaded year: still an event.
+        spec.annotations = vec![Annotation {
+            at: t("2026-03-01T00:00:00Z"),
+            label: "Old".into(),
+            short: None,
+        }];
+        let cg = crate::testutil::mock_coingecko().await;
+
+        let data = build(&cg, None, &spec, now, &[]).await.unwrap();
+
+        assert_eq!(data.resolution, Resolution::Hour);
+        assert_eq!(data.view_from, from.timestamp());
+        let start = t("2025-12-15T00:00:00Z").timestamp();
+        for s in &data.series {
+            // 12+ chunks of 31 days stitched into one gapless hourly run to `now`.
+            assert_eq!(s.candles[0].0, start);
+            assert_eq!(s.candles.len() as i64, (now.timestamp() - start) / 3_600 + 1);
+            assert!(s.candles.windows(2).all(|w| w[1].0 - w[0].0 == 3_600));
+        }
+        assert_eq!(data.events.len(), 1);
+        // Stats follow the view, not the extra history.
+        let c = &data.series[0].candles;
+        let open = c.iter().find(|c| c.0 + 3_600 > data.view_from).unwrap().1;
+        assert_eq!(data.stats.change_pct, (c[c.len() - 1].4 / open - 1.0) * 100.0);
+    }
+
+    #[tokio::test]
+    async fn onchain_chart_pages_back_a_year_once_and_repeats_from_the_cache() {
+        let t = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
+        let now = t("2026-12-15T10:00:00Z");
+        let bonk = SeriesSpec::Onchain {
+            network: "solana".into(),
+            address: crate::testutil::BONK.into(),
+            label: "BONK".into(),
+        };
+        let spec = live_spec(bonk, t("2026-09-15T10:00:00Z"));
+        let (state, hits) = crate::testutil::state_counting_ohlcv().await;
+
+        let data = build(&state.cg, None, &spec, now, &[]).await.unwrap();
+
+        // 8 771 hourly candles at 1000 per page.
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 9);
+        let c = &data.series[0].candles;
+        assert_eq!(c.len(), 8_771);
+        assert_eq!(c[0].0, t("2025-12-15T00:00:00Z").timestamp());
+        assert_eq!(data.view_from, t("2026-09-15T10:00:00Z").timestamp());
+        build(&state.cg, None, &spec, now, &[]).await.unwrap();
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 9, "repeat is cached");
     }
 }

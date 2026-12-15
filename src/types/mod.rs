@@ -44,6 +44,18 @@ impl Variant {
             Self::Bench => "bench",
         }
     }
+
+    /// The name the UI shows; the id (`name`) stays the wire value.
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Heat => "Tide",
+            Self::Hairline => "Thread",
+            Self::Report => "Ledger",
+            Self::Layers => "Strata",
+            Self::Curve => "Flow",
+            Self::Bench => "Rival",
+        }
+    }
 }
 
 /// Plot proportions; cosmetic only.
@@ -353,7 +365,11 @@ pub struct Stats {
 /// Computed, cached, never stored.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct ChartData {
+    /// Always hourly: candles reach back at least a year before `range.to`, past the requested range.
     pub resolution: Resolution,
+    /// Unix seconds of `spec.range.from`: where the canvas opens; earlier candles are history to pan into.
+    #[ts(type = "number")]
+    pub view_from: i64,
     pub series: Vec<SeriesData>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

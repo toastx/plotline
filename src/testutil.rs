@@ -95,7 +95,8 @@ async fn onchain_token(Path(addr): Path<String>) -> Result<Json<Value>, StatusCo
         {"address": addr, "name": name, "symbol": name, "decimals": 5, "image_url": image}}})))
 }
 
-/// 1000 candles ending at `before_timestamp`, newest first, like the real endpoint.
+/// 1000 candles ending at the one containing `before_timestamp`, newest first, on the candle grid
+/// like the real endpoint.
 async fn ohlcv(
     State(hits): State<Arc<AtomicUsize>>,
     Path((addr, tf)): Path<(String, String)>,
@@ -115,7 +116,8 @@ async fn ohlcv(
         _ => 86_400,
     };
     let step = unit * aggregate;
-    let end: i64 = q["before_timestamp"].parse().unwrap_or_default();
+    let before: i64 = q["before_timestamp"].parse().unwrap_or_default();
+    let end = before - before.rem_euclid(step);
     let list: Vec<Value> = (0..1000)
         .map(|i| {
             let p = 1.0 + (1000 - i) as f64 * 0.001;

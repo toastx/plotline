@@ -1,7 +1,7 @@
 // Geometry for the "Plotline" chart style (Claude Design: PlotlineChart.dc.html). Every series is drawn as
 // % change from its first close in the visible window, placed by time. Pure, so it runs under `node --test`.
 import type { Candle, LineStyle, Theme, ThemeMode, Variant } from '@plotline/types';
-import { fmtAxis, fmtDay, fmtPct, fmtPctTick, fmtPrice, lowerBound, nearest, nice, partsText, splitPrice, thin, timeTicks, type Model } from './model.ts';
+import { fmtAxis, fmtDay, fmtPct, fmtPctTick, fmtPrice, lowerBound, nearest, nice, partsText, splitPrice, timeTicks, type Model } from './model.ts';
 
 /** Series 1 cornflower, 2 orange, 3 accent ink (design tokens; the dash pattern tells them apart too). */
 const SERIES_COLORS = ['#758BFD', '#FF8600', 'var(--accent-ink)'];
@@ -41,25 +41,27 @@ export type PlotLine = {
     t: number[];
     c: number[];
     ohlc: Candle[];
-    /** % change from `c[0]`, the first close inside the window. */
+    /** First close at or after the window start; `%` values are rebased to this price. */
+    base: number;
+    /** % change from `base`. */
     pct: number[];
     change: number;
     price: { muted: string; strong: string; tail: string };
 };
 
-/** Each series cut to the window starting at `from`, rebased to its first close there (at least 2 points kept). */
+/** Each series kept in full so panning/zooming reaches older data, rebased to its first close at or after `from`. */
 export function windowLines(m: Model, from: number): PlotLine[] {
     const styles = resolveSeriesStyles(m.spec.theme, m.lines.length);
     return m.lines.map((l, i) => {
         const a = Math.min(lowerBound(l.t, from), l.t.length - 2);
-        const t = l.t.slice(a), c = l.c.slice(a), ohlc = l.ohlc.slice(a), base = c[0];
-        const pct = c.map(v => (v / base - 1) * 100);
-        const s = splitPrice(c[c.length - 1]);
+        const base = l.c[a];
+        const pct = l.c.map(v => (v / base - 1) * 100);
+        const s = splitPrice(l.c[l.c.length - 1]);
         const price = s.dimHead
             ? { muted: partsText(s.head), strong: partsText(s.tail), tail: '' }
             : { muted: '', strong: partsText(s.head), tail: partsText(s.tail) };
         const st = styles[i] ?? { color: SERIES_COLORS[2], line: 'dotted' as LineStyle };
-        return { label: l.label, image: l.image, color: st.color, line: st.line, t, c, ohlc, pct, change: pct[pct.length - 1], price };
+        return { label: l.label, image: l.image, color: m.spec.variant === 'heat' ? 'var(--text-primary)' : st.color, line: st.line, t: l.t, c: l.c, ohlc: l.ohlc, base, pct, change: pct[pct.length - 1], price };
     });
 }
 
@@ -85,12 +87,17 @@ export function geometry(lines: PlotLine[], from: number, to: number, W: number,
         .map(k => ({ left: x(k.t), label: k.label }))
         .filter(k => k.left > l + 24 && k.left < r - 24);
 
-    // ~2 points per px is plenty for the line; stems sit ~3px apart like design 2a
-    const path = (p: PlotLine) => thin(p.t.length, Math.ceil(W / 2)).map((j, k) => `${k ? 'L' : 'M'}${x(p.t[j]).toFixed(1)} ${y(p.pct[j]).toFixed(1)}`).join('');
+    // Callers pass already-decimated lines (`thinLine`); stems stay ~3px apart
+    const path = (p: PlotLine) => p.t.map((t, k) => `${k ? 'L' : 'M'}${x(t).toFixed(1)} ${y(p.pct[k]).toFixed(1)}`).join('');
     const paths = lines.map(path);
     const s1 = lines[focus] ?? lines[0];
     const p1 = paths[focus] ?? paths[0];
-    const stems = thin(s1.t.length, Math.max(8, Math.floor((r - l) / 3))).map(j => ({ t: s1.t[j], x: x(s1.t[j]), y: y(s1.pct[j]) }));
+    const stemStep = (r - l) / Math.max(8, Math.floor((r - l) / 3));
+    const stems: { t: number; x: number; y: number }[] = [];
+    for (let j = 0; j < s1.t.length; j++) {
+        const sx = x(s1.t[j]);
+        if (!stems.length || sx - stems[stems.length - 1].x >= stemStep) stems.push({ t: s1.t[j], x: sx, y: y(s1.pct[j]) });
+    }
     const areaPath = `${p1}L${x(s1.t[s1.t.length - 1]).toFixed(1)} ${bottom.toFixed(1)}L${x(s1.t[0]).toFixed(1)} ${bottom.toFixed(1)}Z`;
     const pk = s1.pct.indexOf(Math.max(...s1.pct));
     const peak = {
@@ -134,22 +141,53 @@ export function smoothStepPath(pts: Pt[]): string {
     }, '');
 }
 
-/** The variants drawn from resampled points, about one per `px` of plot width, joined by `path`. */
-const SAMPLED: Partial<Record<Variant, { px: number; path: (pts: Pt[]) => string }>> = { curve: { px: 14, path: curvePath }, bench: { px: 40, path: smoothStepPath } };
+/** The variants drawn from resampled points, about one bucket per `px` of plot width, joined by `path`. */
+const SAMPLED: Partial<Record<Variant, { px: number; path: (pts: Pt[]) => string }>> = { curve: { px: 6, path: curvePath }, bench: { px: 12, path: smoothStepPath } };
 export const isSampled = (v: Variant) => v in SAMPLED;
 
-/** Most points a line keeps in a `W`px-wide plot: about one per `px` for the sampled variants, else ~2 per px (plenty for a line). */
-export const maxPoints = (variant: Variant, W: number) => { const px = SAMPLED[variant]?.px; return px ? Math.ceil((W - PAD.l - PAD.r) / px) : Math.ceil(W / 2) - 3; };
+/** Number of M4 bucket columns across a `W`px-wide plot: one per `px` for sampled variants, else one per pixel column. */
+export const maxPoints = (variant: Variant, W: number) => {
+    const plotW = Math.max(2, Math.floor(W - PAD.l - PAD.r));
+    const px = SAMPLED[variant]?.px;
+    return px ? Math.max(2, Math.ceil(plotW / px)) : plotW;
+};
 
 /**
- * `l` cut to the points inside `a`..`b` (one past each edge) and thinned to at most `maxPts`.
- * The samples sit on a fixed grid of source indices, so panning never changes which candles are used.
+ * `l` cut to `a`..`b` (one point past each edge) using time-anchored M4 decimation (first/min/max/last per bucket).
+ * Bucket width is quantized to a power-of-2 multiple of candle spacing and anchored to unix time, so panning never
+ * reshapes the line, zooming stays nested, spikes survive, and fewer candles than `cols` draw in full.
  */
-export function thinLine(l: PlotLine, a: number, b: number, maxPts: number): PlotLine {
+export function thinLine(l: PlotLine, a: number, b: number, cols: number): PlotLine {
     const lo = Math.min(Math.max(0, lowerBound(l.t, a) - 1), l.t.length - 2), hi = Math.max(lo + 2, Math.min(l.t.length, lowerBound(l.t, b) + 1));
-    const step = Math.max(1, Math.ceil((hi - lo) / maxPts)), idx: number[] = [];
-    for (let j = lo - (lo % step); j < hi; j += step) idx.push(j);
-    if (idx[idx.length - 1] !== hi - 1) idx.push(hi - 1);
+    const dt = l.t.length > 1 ? (l.t[l.t.length - 1] - l.t[0]) / (l.t.length - 1) : 0;
+    const raw = dt > 0 && cols > 0 ? (b - a) / (cols * dt) : 0;
+    let idx: number[];
+    if (raw <= 1 || hi - lo <= cols) {
+        idx = Array.from({ length: hi - lo }, (_, k) => lo + k);
+    } else {
+        const mult = 2 ** Math.ceil(Math.log2(raw));
+        const bucketSec = dt * mult;
+        idx = [];
+        let cur = Math.floor(l.t[lo] / bucketSec);
+        let first = lo, last = lo, minI = lo, maxI = lo;
+        const flush = () => {
+            for (const j of [first, minI, maxI, last].sort((x, y) => x - y)) {
+                if (idx[idx.length - 1] !== j) idx.push(j);
+            }
+        };
+        for (let j = lo + 1; j < hi; j++) {
+            const bk = Math.floor(l.t[j] / bucketSec);
+            if (bk !== cur) {
+                flush();
+                cur = bk; first = last = minI = maxI = j;
+            } else {
+                last = j;
+                if (l.c[j] < l.c[minI]) minI = j;
+                if (l.c[j] > l.c[maxI]) maxI = j;
+            }
+        }
+        flush();
+    }
     return { ...l, t: idx.map(j => l.t[j]), c: idx.map(j => l.c[j]), pct: idx.map(j => l.pct[j]) };
 }
 
@@ -177,17 +215,17 @@ export const HEAT_FILL = { posTop: 0.22, posSplit: 0.06, negSplit: 0.05, negBott
 export type SeriesVariant = 'layers' | 'curve' | 'bench';
 export const isSeriesVariant = (v: Variant): v is SeriesVariant => v === 'layers' || v === 'curve' || v === 'bench';
 
-/** Stroke of a series in plot px; `on` is the focused one, `ink` and `dim` the primary and tertiary text colours. */
-export const seriesStroke = (v: SeriesVariant, on: boolean, color: string, ink: string, dim: string) =>
-    v === 'bench' ? { color: on ? ink : dim, width: on ? 1.5 : 1.25, dash: on ? [] : [4, 3] } : { color, width: 1.25, dash: [] as number[] };
+/** Stroke of a series in plot px; `on` is the focused one (bench draws the others dashed). */
+export const seriesStroke = (v: SeriesVariant, on: boolean, color: string) =>
+    ({ color, width: v === 'bench' && on ? 1.5 : 1.25, dash: v === 'bench' && !on ? [4, 3] : [] as number[] });
 
 /** What fills the area under a series: a fade (top and bottom opacity), a 6px dot grid or a 45° hatch. */
 export type Fill = { kind: 'fade'; color: string; top: number; bottom: number } | { kind: 'dots' | 'hatch'; color: string; alpha: number };
-export const seriesFill = (v: SeriesVariant, on: boolean, color: string, ink: string): Fill | undefined => {
+export const seriesFill = (v: SeriesVariant, on: boolean, color: string): Fill | undefined => {
     switch (v) {
         case 'layers': return { kind: 'fade', color, top: 0.18, bottom: 0.03 };
         case 'curve': return { kind: 'dots', color, alpha: 0.5 };
-        case 'bench': return on ? { kind: 'hatch', color: ink, alpha: 0.2 } : undefined;
+        case 'bench': return on ? { kind: 'hatch', color, alpha: 0.2 } : undefined;
     }
 };
 
@@ -241,10 +279,13 @@ export function candleGeometry(line: PlotLine, from: number, to: number, W: numb
     };
 }
 
-/** Index of the line that carries the wallet overlay (the series whose address is the wallet token). */
-const walletLine = (m: Model) => Math.max(0, m.data.series.findIndex(s => s.address === m.spec.wallet?.token));
+/** Index of the line that carries the wallet overlay (matches onchain address or CEX coin id). */
+const walletLine = (m: Model) => Math.max(0, m.data.series.findIndex((s, i) => {
+    const sp = m.spec.series[i];
+    return s.address === m.spec.wallet?.token || (sp?.kind === 'coin' && sp.id === m.spec.wallet?.token);
+}));
 /** % value of `price` on a window line. */
-export const pctOf = (l: PlotLine, price: number) => (price / l.c[0] - 1) * 100;
+export const pctOf = (l: PlotLine, price: number) => (price / l.base - 1) * 100;
 
 const ANCHOR_WORD = { called: 'Shared', published: 'Published' } as const;
 
@@ -325,14 +366,11 @@ const tri = (x: number, y: number, s: number, up: boolean) => up
     : `M${x - s} ${y - s * 0.8}L${x + s} ${y - s * 0.8}L${x} ${y + s}Z`;
 
 /**
- * Toolbar ranges for this data: the ones no longer than the loaded span (to the day) that still hold at least 6 candles,
- * then ALL, unless the longest of them already is the whole span.
+ * Zoom preset buttons (1D, 7D, 1M, 3M): each shown only if the loaded data is at least that long and holds at least 6 candles.
  * They are client-side windows into the loaded data, not refetches.
  */
 export function visibleRanges(m: Model): string[] {
-    const fit = Object.keys(RANGE_SPANS).filter(k => RANGE_SPANS[k] < m.t1 - m.t0 + DAY && RANGE_SPANS[k] / m.dt >= 6);
-    const last = fit.at(-1);
-    return last && rangeFrom(m, last) === m.t0 ? fit : [...fit, 'ALL'];
+    return Object.keys(RANGE_SPANS).filter(k => RANGE_SPANS[k] <= m.t1 - m.t0 && RANGE_SPANS[k] / m.dt >= 6);
 }
 /** Window start (unix seconds) for a toolbar range; a window that would start within a day of the data's start takes all of it. */
 export const rangeFrom = (m: Model, key: string) => {

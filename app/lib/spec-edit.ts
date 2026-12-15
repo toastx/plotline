@@ -2,7 +2,7 @@
 import type { ChartSpec, SeriesSpec, ThemeMode, TokenResult, Variant } from '@plotline/types';
 
 // `satisfies` fails to compile when a variant or theme is added to the generated types and not named here
-export const VARIANT_NAMES = { heat: 'Heat', hairline: 'Hairline', report: 'Report', layers: 'Layers', curve: 'Curve', bench: 'Bench' } satisfies Record<Variant, string>;
+export const VARIANT_NAMES = { heat: 'Tide', hairline: 'Thread', report: 'Ledger', layers: 'Strata', curve: 'Flow', bench: 'Rival' } satisfies Record<Variant, string>;
 export const THEME_NAMES = { dark: 'Dark', light: 'Light', ink: 'Ink', orange: 'Orange' } satisfies Record<ThemeMode, string>;
 
 export const MAX_SERIES = 3;
