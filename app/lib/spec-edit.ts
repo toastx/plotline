@@ -19,7 +19,7 @@ export function seriesFrom(t: TokenResult): SeriesSpec | undefined {
     return undefined;
 }
 /** What tells apart tokens that share a label: the network (CEX for coins, xStock for tokenised stocks) and the CoinGecko rank, e.g. "solana #167". */
-export const describeToken = (t: TokenResult) => [t.kind === 'coin' ? (t.coingecko_id?.endsWith('-xstock') ? 'xStock' : 'CEX') : t.network, t.rank ? `#${t.rank}` : undefined].filter(Boolean).join(' ');
+export const describeToken = (t: TokenResult) => [t.kind === 'coin' ? (t.coingecko_id?.includes('-xstock') ? 'xStock' : 'CEX') : t.network, t.rank ? `#${t.rank}` : undefined].filter(Boolean).join(' ');
 export const seriesKey = (s: SeriesSpec) => (s.kind === 'onchain' ? s.address : s.id);
 export const sameSeries = (a: SeriesSpec, b: SeriesSpec) => a.kind === b.kind && seriesKey(a) === seriesKey(b);
 

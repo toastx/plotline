@@ -16,8 +16,8 @@ use crate::{
     api::{
         coingecko::{CoinGecko, parse},
         preview::{Budget, rate_limit},
-        prices::is_tokenized_stock,
         routes::AppState,
+        xstocks,
     },
     auth::Caller,
     charts::validate::validate,
@@ -152,7 +152,7 @@ async fn holders(cg: &CoinGecko, mint: &str) -> Result<Option<f64>, AppError> {
 fn coin_stats(label: &str, id: &str, row: Option<&MarketRow>) -> SeriesStats {
     SeriesStats {
         label: label.to_owned(),
-        class: if is_tokenized_stock(id) {
+        class: if xstocks::by_id(id).is_some() {
             SeriesClass::Stock
         } else {
             SeriesClass::Crypto

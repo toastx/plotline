@@ -141,7 +141,7 @@ fn system_prompt(today: NaiveDate) -> String {
     let variants = Variant::ALL.map(Variant::name).join(", ");
     let themes = ThemeMode::ALL.map(ThemeMode::name).join(", ");
     format!(
-        "You turn a sentence about crypto token prices into a chart request. Today is {today} (UTC). \
+        "You turn a sentence about crypto token or stock prices into a chart request. Today is {today} (UTC). \
          tokens: 1 to 3 names, tickers or Solana mint addresses exactly as the user wrote them, never invent addresses. \
          from/to: ISO 8601 UTC; null from means the last 3 months, null to means now. \
          anchor: only when the user says they called or published at a moment (kind called or published), else null. \

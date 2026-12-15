@@ -18,33 +18,6 @@ use crate::{
     types::{AssetClass, AssetPrice, PricesResponse},
 };
 
-/// `(symbol, coin id)` of every xStock card (stocks and ETFs).
-fn xstocks() -> impl Iterator<Item = (&'static str, &'static str)> {
-    ASSETS
-        .iter()
-        .filter_map(|(symbol, class, source)| match (class, source) {
-            (AssetClass::Stock | AssetClass::Etf, Source::Coin(id)) => Some((*symbol, *id)),
-            _ => None,
-        })
-}
-
-/// Card symbol (`TSLAx`) of an xStock coin id.
-pub fn xstock_symbol(coin_id: &str) -> Option<&'static str> {
-    xstocks().find(|(_, id)| *id == coin_id).map(|(symbol, _)| symbol)
-}
-
-/// True for a coin id that is a tokenised stock or ETF card.
-pub fn is_tokenized_stock(coin_id: &str) -> bool {
-    xstock_symbol(coin_id).is_some()
-}
-
-/// CoinGecko coin id of an xStock ticker such as `TSLAx`, ignoring case.
-pub fn xstock_coin_id(symbol: &str) -> Option<&'static str> {
-    xstocks()
-        .find(|(s, _)| s.eq_ignore_ascii_case(symbol))
-        .map(|(_, id)| id)
-}
-
 const REFRESH_EVERY: Duration = Duration::from_secs(30);
 /// Stored rows older than this are refreshed by the request that sees them.
 const MAX_AGE: TimeDelta = TimeDelta::seconds(10);
@@ -528,39 +501,6 @@ mod tests {
     fn missing_coin_fails_the_whole_batch() {
         let rates = Rates { rates: HashMap::new() };
         assert!(assemble(&[], &rates, &HashMap::new(), Utc::now()).is_err());
-    }
-
-    #[test]
-    fn xstock_tickers_map_to_their_coin_ids_in_any_case() {
-        let expected = [
-            ("TSLAx", "tesla-xstock"),
-            ("NVDAx", "nvidia-xstock"),
-            ("AAPLx", "apple-xstock"),
-            ("MSFTx", "microsoft-xstock"),
-            ("METAx", "meta-xstock"),
-            ("SPYx", "sp500-xstock"),
-            ("QQQx", "nasdaq-xstock"),
-            ("GLDx", "gold-xstock"),
-            ("VTIx", "vanguard-xstock"),
-        ];
-        for (symbol, id) in expected {
-            assert_eq!(xstock_symbol(id), Some(symbol));
-            assert_eq!(xstock_coin_id(symbol), Some(id));
-            assert_eq!(xstock_coin_id(&symbol.to_uppercase()), Some(id));
-            assert_eq!(xstock_coin_id(&symbol.to_lowercase()), Some(id));
-        }
-        // Plain tickers, crypto and forex cards are not xStocks.
-        for symbol in ["TSLA", "SPY", "BTC", "BONK", "EUR/USD", "XAU", ""] {
-            assert_eq!(xstock_coin_id(symbol), None, "{symbol}");
-        }
-    }
-
-    #[test]
-    fn stocks_and_etfs_are_tokenized_but_crypto_and_unknown_ids_are_not() {
-        assert!(is_tokenized_stock("tesla-xstock"));
-        assert!(is_tokenized_stock("sp500-xstock"));
-        assert!(!is_tokenized_stock("bitcoin"));
-        assert!(!is_tokenized_stock("dogwifcoin"));
     }
 
     #[test]

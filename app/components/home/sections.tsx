@@ -293,11 +293,13 @@ type Walk = { label: string; seed: number; end: number; vol: number };
 const BONK: Walk = { label: 'BONK', seed: 7, end: 120, vol: 30 }, WIF: Walk = { label: 'WIF', seed: 12, end: 38, vol: 24 };
 const SOL: Walk = { label: 'SOL', seed: 3, end: 42, vol: 12 }, ETH: Walk = { label: 'ETH', seed: 23, end: 24, vol: 8 }, BTC: Walk = { label: 'BTC', seed: 41, end: 8, vol: 5 };
 const JUP: Walk = { label: 'JUP', seed: 19, end: 64, vol: 18 }, JTO: Walk = { label: 'JTO', seed: 37, end: 32, vol: 12 }, PYTH: Walk = { label: 'PYTH', seed: 43, end: -6, vol: 9 };
-/** Two light looks, then a dark one, three times over; each group goes one series, two, three, and every style appears. */
-const LOOKS: { variant: Variant; mode: ThemeMode; series: Walk[] }[] = [
-    { variant: 'report', mode: 'light', series: [JUP] }, { variant: 'heat', mode: 'light', series: [BONK, WIF] }, { variant: 'layers', mode: 'dark', series: [SOL, ETH, BTC] },
-    { variant: 'hairline', mode: 'light', series: [SOL] }, { variant: 'bench', mode: 'light', series: [JTO, PYTH] }, { variant: 'curve', mode: 'ink', series: [BONK, WIF, JUP] },
-    { variant: 'curve', mode: 'light', series: [WIF] }, { variant: 'layers', mode: 'light', series: [SOL, ETH] }, { variant: 'bench', mode: 'dark', series: [JTO, PYTH, SOL] },
+/** Two light, two dark, one ink, one orange; each style appears once and the series count cycles one, two, three. `colors` override the line colours (ink and orange keep their own). */
+const LOOKS: { variant: Variant; mode: ThemeMode; series: Walk[]; colors?: string[] }[] = [
+    { variant: 'report', mode: 'light', series: [JUP], colors: ['#D6336C'] },
+    { variant: 'heat', mode: 'light', series: [BONK, WIF], colors: ['#E03131', '#7048E8'] },
+    { variant: 'layers', mode: 'dark', series: [SOL, ETH, BTC], colors: ['#FF6FA8', '#B197FC', '#FF6B6B'] },
+    { variant: 'hairline', mode: 'dark', series: [SOL], colors: ['#B197FC'] },
+    { variant: 'bench', mode: 'ink', series: [JTO, PYTH] }, { variant: 'curve', mode: 'orange', series: [BONK, WIF, JUP] },
 ];
 const lookLabel = (l: (typeof LOOKS)[number]) => `${VARIANT_NAMES[l.variant]}${l.mode === 'light' ? '' : ` · ${THEME_NAMES[l.mode]}`}`;
 
@@ -307,7 +309,7 @@ function lookChart(l: (typeof LOOKS)[number], i: number) {
     const series = l.series.map(w => ({ label: w.label, candles: walk(w.seed, 90, w.end, w.vol).map((v, j): Candle => [T0 + j * DAY, v, v, v, v, 1]) }));
     const data: ChartData = { resolution: 'day', series, events: [], stats: { last: 0, change_pct: 0, since_anchor_pct: null, since_anchor_pcts: series.map(() => null), volume_24h: 0 }, generated_at: T0 + 90 * DAY };
     const spec: ChartSpec = {
-        v: 1, variant: l.variant, title: l.series.map(w => w.label).join(' vs '), aspect: '4:3', annotations: [], theme: { mode: l.mode, accent: '#758BFD' },
+        v: 1, variant: l.variant, title: l.series.map(w => w.label).join(' vs '), aspect: '4:3', annotations: [], theme: { mode: l.mode, accent: '#758BFD', series: l.colors?.map(color => ({ color })) },
         series: l.series.map(w => ({ kind: 'coin', id: w.label.toLowerCase(), label: w.label })), range: { from: new Date(T0 * 1000).toISOString(), to: null },
     };
     return renderPlotlineSvg(spec, data, { W: 600, k: 1, id: `look-${i}` });

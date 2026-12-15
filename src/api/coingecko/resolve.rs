@@ -5,7 +5,7 @@ use futures::future::{join_all, try_join_all};
 use crate::{
     api::{
         coingecko::{CoinGecko, SearchCoin, fx},
-        prices::{xstock_coin_id, xstock_symbol},
+        xstocks,
     },
     charts::validate::is_solana_address,
     error::AppError,
@@ -25,7 +25,7 @@ pub struct Resolved {
 /// Search hit -> `onchain` when CoinGecko lists a Solana mint for it, else `coin`. An xStock is
 /// always its coin, labelled like its card (`TSLAx`): its Solana mint would make it a memecoin.
 async fn to_result(cg: &CoinGecko, coin: &SearchCoin) -> Result<TokenResult, AppError> {
-    let xstock = xstock_symbol(&coin.id);
+    let xstock = xstocks::by_id(&coin.id).map(|x| x.symbol);
     let mint = match xstock {
         Some(_) => None,
         None => cg.solana_mint(&coin.id).await?,
@@ -110,14 +110,15 @@ async fn fx_results(cg: &CoinGecko, q: &str) -> Result<Vec<TokenResult>, AppErro
 }
 
 /// Names that never go through search, where it would pick an unrelated Solana token: an xStock
-/// ticker (`TSLAx`) is its CoinGecko coin, labelled as typed; gold and silver are the gold-backed
+/// symbol, ticker or company name (`TSLAx`, `TSLA`, `Tesla`) is its CoinGecko coin, labelled
+/// `TSLAx`; gold and silver are the gold-backed
 /// `tether-gold` and silver-backed `kinesis-silver` (longest `ohlc/range` history), labelled XAU and XAG.
 fn pinned(q: &str) -> Option<SeriesSpec> {
     let q = q.trim_start_matches('$');
     let (id, label) = match q.to_ascii_lowercase().as_str() {
         "xau" | "gold" => ("tether-gold", "XAU"),
         "xag" | "silver" => ("kinesis-silver", "XAG"),
-        _ => (xstock_coin_id(q)?, q),
+        _ => xstocks::find(q).map(|x| (x.id, x.symbol))?,
     };
     Some(SeriesSpec::Coin {
         id: id.to_owned(),
@@ -305,14 +306,19 @@ mod tests {
             ("VTIx", "vanguard-xstock"),
         ];
         for (ticker, id) in cases {
-            for typed in [ticker.to_owned(), ticker.to_lowercase(), format!("${ticker}")] {
+            let plain = ticker.trim_end_matches('x');
+            for typed in [
+                ticker.to_owned(),
+                ticker.to_lowercase(),
+                format!("${ticker}"),
+                plain.to_owned(),
+            ] {
                 let r = resolve(&offline(), &typed).await.expect(&typed);
-                let label = typed.trim_start_matches('$');
                 assert_eq!(
                     r.series,
                     SeriesSpec::Coin {
                         id: id.into(),
-                        label: label.into()
+                        label: ticker.into()
                     },
                     "{typed}"
                 );
@@ -370,13 +376,31 @@ mod tests {
     async fn plain_tickers_still_go_through_search() {
         let cg = mock_coingecko().await;
 
-        // Not xStock tickers: unchanged behaviour (a memecoin stays onchain, no match is an error).
+        // Not xStocks: unchanged behaviour (a memecoin stays onchain, no match is an error).
         let bonk = resolve(&cg, "BONK").await.expect("bonk");
         assert!(matches!(&bonk.series, SeriesSpec::Onchain { label, .. } if label == "BONK"));
         assert!(matches!(
-            resolve(&cg, "TSLA").await,
+            resolve(&cg, "zzzzz").await,
             Err(AppError::TokenNotFound { .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn company_names_resolve_to_their_xstock() {
+        for (typed, id, label) in [
+            ("tesla", "tesla-xstock", "TSLAx"),
+            ("Microsoft", "microsoft-xstock", "MSFTx"),
+        ] {
+            let r = resolve(&offline(), typed).await.expect(typed);
+            assert_eq!(
+                r.series,
+                SeriesSpec::Coin {
+                    id: id.into(),
+                    label: label.into()
+                },
+                "{typed}"
+            );
+        }
     }
 
     #[tokio::test]

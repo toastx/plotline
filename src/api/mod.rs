@@ -8,3 +8,4 @@ pub mod preview;
 pub mod prices;
 pub mod routes;
 pub mod stats;
+pub mod xstocks;

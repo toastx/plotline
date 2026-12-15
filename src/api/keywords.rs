@@ -6,7 +6,7 @@
 
 use chrono::{DateTime, Datelike, Duration, Months, NaiveDate, Utc};
 
-use super::{coingecko::fx, llm::LlmSpec, prices::xstock_coin_id};
+use super::{coingecko::fx, llm::LlmSpec, xstocks};
 use crate::{
     charts::validate::is_solana_address,
     types::{ThemeMode, Variant},
@@ -175,8 +175,8 @@ fn candidate_names(words: &[&str]) -> Vec<(String, bool)> {
         if fx::parse_pair(unprefixed).is_some() || fx::is_slash_pair(unprefixed) {
             // A currency pair is one explicit name; an unsupported one (CHF/USD) is refused later.
             add(unprefixed, false);
-        } else if (c.starts_with('$') && c.len() > 1) || is_solana_address(c) || xstock_coin_id(c).is_some() {
-            // `TSLAx` has a lowercase letter, so it would never pass `looks_like_ticker`.
+        } else if (c.starts_with('$') && c.len() > 1) || is_solana_address(c) || xstocks::find(c).is_some() {
+            // `TSLAx` and `tesla` have lowercase letters, so they would never pass `looks_like_ticker`.
             add(c, false);
         } else if matches!(c.to_lowercase().as_str(), "vs" | "versus") {
             // The words on both sides of "vs" are explicit: an unknown one is an error.
@@ -343,6 +343,7 @@ mod tests {
         assert_eq!(s.tokens, ["TSLAx"]);
         assert!(s.guesses.is_empty());
         assert_eq!(tokens("compare SPYx and qqqx since October"), ["SPYx", "qqqx"]);
+        assert_eq!(tokens("tesla and microsoft since October"), ["tesla", "microsoft"]);
         assert_eq!(tokens("bonk vs"), ["bonk"]);
         // lowercase around vs is explicit, uppercase noise is dropped later by search
         assert_eq!(tokens("bonk vs wif"), ["bonk", "wif"]);
