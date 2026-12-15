@@ -290,18 +290,16 @@ function walk(seed: number, n: number, end: number, vol: number): number[] {
 }
 
 type Walk = { label: string; seed: number; end: number; vol: number };
-/** The real options: the six styles in the light theme, then three more themes, each on another style. The tile label is the option's own name. */
-const LOOKS: { label: string; title: string; variant: Variant; mode: ThemeMode; series: Walk[] }[] = [
-    { label: VARIANT_NAMES.heat, title: 'BONK vs WIF', variant: 'heat', mode: 'light', series: [{ label: 'BONK', seed: 7, end: 227, vol: 30 }, { label: 'WIF', seed: 12, end: 38, vol: 24 }] },
-    { label: VARIANT_NAMES.hairline, title: 'SOL', variant: 'hairline', mode: 'light', series: [{ label: 'SOL', seed: 3, end: 42, vol: 12 }] },
-    { label: VARIANT_NAMES.report, title: 'JUP', variant: 'report', mode: 'light', series: [{ label: 'JUP', seed: 19, end: 64, vol: 18 }] },
-    { label: VARIANT_NAMES.layers, title: 'SOL, ETH and BTC', variant: 'layers', mode: 'light', series: [{ label: 'SOL', seed: 3, end: 60, vol: 14 }, { label: 'ETH', seed: 23, end: 24, vol: 8 }, { label: 'BTC', seed: 41, end: 8, vol: 5 }] },
-    { label: VARIANT_NAMES.curve, title: 'BONK vs WIF', variant: 'curve', mode: 'light', series: [{ label: 'BONK', seed: 7, end: 120, vol: 30 }, { label: 'WIF', seed: 12, end: -20, vol: 24 }] },
-    { label: VARIANT_NAMES.bench, title: 'JTO vs PYTH', variant: 'bench', mode: 'light', series: [{ label: 'JTO', seed: 37, end: 32, vol: 12 }, { label: 'PYTH', seed: 43, end: -6, vol: 9 }] },
-    { label: THEME_NAMES.dark, title: 'POPCAT', variant: 'layers', mode: 'dark', series: [{ label: 'POPCAT', seed: 29, end: 140, vol: 40 }, { label: 'MEW', seed: 53, end: 40, vol: 30 }] },
-    { label: THEME_NAMES.ink, title: 'JUP', variant: 'report', mode: 'ink', series: [{ label: 'JUP', seed: 19, end: 64, vol: 18 }] },
-    { label: THEME_NAMES.orange, title: 'WIF', variant: 'curve', mode: 'orange', series: [{ label: 'WIF', seed: 31, end: 38, vol: 16 }] },
+const BONK: Walk = { label: 'BONK', seed: 7, end: 120, vol: 30 }, WIF: Walk = { label: 'WIF', seed: 12, end: 38, vol: 24 };
+const SOL: Walk = { label: 'SOL', seed: 3, end: 42, vol: 12 }, ETH: Walk = { label: 'ETH', seed: 23, end: 24, vol: 8 }, BTC: Walk = { label: 'BTC', seed: 41, end: 8, vol: 5 };
+const JUP: Walk = { label: 'JUP', seed: 19, end: 64, vol: 18 }, JTO: Walk = { label: 'JTO', seed: 37, end: 32, vol: 12 }, PYTH: Walk = { label: 'PYTH', seed: 43, end: -6, vol: 9 };
+/** Two light looks, then a dark one, three times over; each group goes one series, two, three, and every style appears. */
+const LOOKS: { variant: Variant; mode: ThemeMode; series: Walk[] }[] = [
+    { variant: 'report', mode: 'light', series: [JUP] }, { variant: 'heat', mode: 'light', series: [BONK, WIF] }, { variant: 'layers', mode: 'dark', series: [SOL, ETH, BTC] },
+    { variant: 'hairline', mode: 'light', series: [SOL] }, { variant: 'bench', mode: 'light', series: [JTO, PYTH] }, { variant: 'curve', mode: 'ink', series: [BONK, WIF, JUP] },
+    { variant: 'curve', mode: 'light', series: [WIF] }, { variant: 'layers', mode: 'light', series: [SOL, ETH] }, { variant: 'bench', mode: 'dark', series: [JTO, PYTH, SOL] },
 ];
+const lookLabel = (l: (typeof LOOKS)[number]) => `${VARIANT_NAMES[l.variant]}${l.mode === 'light' ? '' : ` · ${THEME_NAMES[l.mode]}`}`;
 
 const T0 = Date.UTC(2026, 8, 1) / 1000, DAY = 86400;
 /** A tile's chart: the real SVG renderer on a spec and data made from the seeded walks (no API call; `id` keeps each tile's gradients and patterns its own). */
@@ -309,7 +307,7 @@ function lookChart(l: (typeof LOOKS)[number], i: number) {
     const series = l.series.map(w => ({ label: w.label, candles: walk(w.seed, 90, w.end, w.vol).map((v, j): Candle => [T0 + j * DAY, v, v, v, v, 1]) }));
     const data: ChartData = { resolution: 'day', series, events: [], stats: { last: 0, change_pct: 0, since_anchor_pct: null, since_anchor_pcts: series.map(() => null), volume_24h: 0 }, generated_at: T0 + 90 * DAY };
     const spec: ChartSpec = {
-        v: 1, variant: l.variant, title: l.title, aspect: '4:3', annotations: [], theme: { mode: l.mode, accent: '#758BFD' },
+        v: 1, variant: l.variant, title: l.series.map(w => w.label).join(' vs '), aspect: '4:3', annotations: [], theme: { mode: l.mode, accent: '#758BFD' },
         series: l.series.map(w => ({ kind: 'coin', id: w.label.toLowerCase(), label: w.label })), range: { from: new Date(T0 * 1000).toISOString(), to: null },
     };
     return renderPlotlineSvg(spec, data, { W: 600, k: 1, id: `look-${i}` });
@@ -339,9 +337,9 @@ export function Gallery() {
                 <div data-reveal="" data-enter="fade">
                     <div ref={strip} className="h3-strip">
                         {charts.map((chart, i) => (
-                            <figure key={LOOKS[i].label} className="h3-look">
+                            <figure key={i} className="h3-look">
                                 <div className="h3-look-card">{chart}</div>
-                                <figcaption className="h3-mono">{LOOKS[i].label}</figcaption>
+                                <figcaption className="h3-mono">{lookLabel(LOOKS[i])}</figcaption>
                             </figure>
                         ))}
                     </div>
