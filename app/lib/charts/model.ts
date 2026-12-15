@@ -104,7 +104,7 @@ export const thin = (n: number, max: number) => {
 };
 
 // ---------- model ----------
-// `spec.theme.kind` picks the drawing; absent means `pct` for several series, `area` for one. `candles` draws the first series only.
+// The classic theme draws one series as candles; otherwise `spec.theme.kind` picks `pct` or `area` (absent: `pct` for several series, `area` for one).
 export const assertNever = (x: never): never => { throw new Error(`unhandled chart kind: ${String(x)}`); };
 
 type Line = {
@@ -170,7 +170,7 @@ export function buildModel(spec: ChartSpec, data: ChartData): Model {
     }
 
     const model: Model = {
-        spec, data, lines, t0, t1, dt, events, trades, kind: spec.theme.kind ?? (pct ? 'pct' : 'area'),
+        spec, data, lines, t0, t1, dt, events, trades, kind: spec.theme.mode === 'classic' && !pct ? 'candles' : spec.theme.kind === 'candles' ? (pct ? 'pct' : 'area') : spec.theme.kind ?? (pct ? 'pct' : 'area'),
         anchor: data.anchor && { ...onLine(0, data.anchor.t), price: data.anchor.price, kind: data.anchor.kind },
         wallet: data.wallet && {
             buys: data.wallet.trades.filter(t => t.kind === 'buy').length, sells: data.wallet.trades.filter(t => t.kind === 'sell').length,

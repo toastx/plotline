@@ -1,30 +1,29 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { AlignLeft, Calendar, ChartColumn, MessageSquare, Palette, Plus, Wallet } from 'lucide-react';
-import type { Aspect, ChartData, ChartSpec, LineStyle, SeriesSpec, SeriesTheme, ThemeMode, TokenResult, Variant } from '@plotline/types';
+import { Calendar, ChartColumn, MessageSquare, Palette, Plus, Wallet } from 'lucide-react';
+import type { Aspect, ChartData, ChartSpec, LineStyle, SeriesSpec, SeriesTheme, Theme, TokenResult, Variant } from '@plotline/types';
 import { Button, Chip, TextField, TokenLogo } from '@/components/ui/core';
-import { AccentPicker, DateRangePicker, SegmentedControl, Toggle } from '@/components/ui/forms';
+import { AccentPicker, DateRangePicker, SegmentedControl } from '@/components/ui/forms';
 import { Popover, TokenSearch, useDismiss, type TokenOption } from '@/components/ui/overlays';
 import { ASPECTS } from '@/lib/charts/layout';
 import { fmtDay } from '@/lib/charts/model';
 import { resolveSeriesStyles } from '@/lib/charts/plotline';
 import { renderPlotlineSvg, themeColors } from '@/lib/charts/plotline-svg';
 import { useConnectWallet } from '@/lib/auth';
-import ThesisPanel from './ThesisPanel';
 import { ApiFailure, isAbort, searchTokens } from '@/lib/client-api';
 import {
-    BASE58, MAX_SERIES, PRESET_DAYS, THEME_NAMES, VARIANT_NAMES, daysAgo, fitRange, presetOf, rangeLabel, sameSeries, describeToken, seriesFrom, seriesKey, setAside, setCandles, without,
+    BASE58, MAX_SERIES, PRESET_DAYS, THEME_NAMES, VARIANT_NAMES, daysAgo, fitRange, presetOf, rangeLabel, sameSeries, describeToken, seriesFrom, seriesKey, without,
 } from '@/lib/spec-edit';
 
 export type Edit = (fn: (s: ChartSpec) => ChartSpec) => void;
 /** `notes` opens outside the chip row (the annotations drawer). */
-export type OpenKey = 'style' | 'range' | 'thesis' | 'notes' | 'wallet' | 'theme' | 'add' | `swap:${number}` | null;
+export type OpenKey = 'style' | 'range' | 'notes' | 'wallet' | 'theme' | 'add' | `swap:${number}` | null;
 
 const VARIANTS = Object.keys(VARIANT_NAMES) as Variant[];
-const THEME_OPTIONS = (Object.keys(THEME_NAMES) as ThemeMode[]).map(value => ({ value, label: THEME_NAMES[value] }));
+const THEME_OPTIONS = (Object.keys(THEME_NAMES) as Theme['mode'][]).map(value => ({ value, label: THEME_NAMES[value] }));
 /** The theme as a swatch: its background and its ink side by side. */
-const themeDot = (mode: ThemeMode) => `linear-gradient(135deg, ${themeColors(mode).bg} 50%, ${themeColors(mode).text} 50%)`;
+const themeDot = ({ mode, ink }: Theme) => `linear-gradient(135deg, ${themeColors(mode, ink).bg} 50%, ${themeColors(mode, ink).text} 50%)`;
 /** Popover width that never outgrows a phone: `n` px, or the viewport less 16px a side. */
 const popW = (n: number) => `min(${n}px, calc(100vw - 32px))`;
 // Proportion glyphs for the aspect control, in px
@@ -142,11 +141,15 @@ export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, on
         const next: ChartSpec = {
             ...s,
             series,
-            theme: s.theme.series ? { ...s.theme, series: s.theme.series.slice(0, series.length) } : s.theme,
+            theme: {
+                ...s.theme,
+                // classic draws candles of one token: with more it falls back to light
+                mode: s.theme.mode === 'classic' && series.length > 1 ? 'light' : s.theme.mode,
+                ...(s.theme.series && { series: s.theme.series.slice(0, series.length) }),
+            },
         };
-        // The wallet overlay needs its token among the charted series; candles draw one token only
-        const kept = series.length > 1 ? setCandles(next, false) : next;
-        return s.wallet && !series.some(x => (x.kind === 'onchain' ? x.address : x.id) === s.wallet?.token) ? without(kept, 'wallet') : kept;
+        // The wallet overlay needs its token among the charted series
+        return s.wallet && !series.some(x => (x.kind === 'onchain' ? x.address : x.id) === s.wallet?.token) ? without(next, 'wallet') : next;
     });
     const pick = (s: SeriesSpec) => {
         const at = open;
@@ -191,28 +194,21 @@ export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, on
             <i className="bld-sep" aria-hidden />
 
             <Chip icon={MessageSquare} label={spec.annotations.length ? String(spec.annotations.length) : '+'} active={open === 'notes'} onClick={() => toggle('notes')} title="Annotations" />
-
-            {wrap(
-                <Chip icon={AlignLeft} label="Thesis" active={open === 'thesis' || !!spec.aside} onClick={() => toggle('thesis')}
-                    onRemove={spec.aside ? () => edit(s => setAside(s, '')) : undefined} title="Add or edit the chart thesis" />,
-                'thesis',
-                <Popover width={popW(380)} title="Thesis" onClose={() => setOpen(null)} padding={16}>
-                    <ThesisPanel value={spec.aside ?? ''} onChange={v => edit(s => setAside(s, v))} />
-                </Popover>,
-            )}
             {stats && <Chip icon={ChartColumn} label="Stats" active={stats.on} onClick={stats.onToggle} title="Show stats under the chart" />}
 
             {wrap(<Chip icon={Wallet} label={spec.wallet ? short(spec.wallet.address) : '+'} active={!!spec.wallet || open === 'wallet'} onClick={() => toggle('wallet')} onRemove={spec.wallet ? () => edit(s => without(s, 'wallet')) : undefined} />, 'wallet', <WalletMenu spec={spec} edit={edit} connectedWallet={connectedWallet} />, 'right')}
             <i className="bld-sep" aria-hidden />
 
             {wrap(<Chip icon={Palette} label={VARIANT_NAMES[spec.variant]} caret active={open === 'style'} onClick={() => toggle('style')} />, 'style', <StyleMenu spec={spec} data={data} edit={edit} onClose={() => setOpen(null)} />, 'right')}
-            {wrap(<Chip dot={themeDot(spec.theme.mode)} label={THEME_NAMES[spec.theme.mode]} caret active={open === 'theme'} onClick={() => toggle('theme')} />, 'theme', (
-                <Popover width={popW(320)} title="Theme" onClose={() => setOpen(null)} padding={16}>
-                    <SegmentedControl fullWidth value={spec.theme.mode} options={THEME_OPTIONS} onChange={mode => edit(s => ({ ...s, theme: { ...s.theme, mode } }))} />
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, font: '500 13px/18px var(--font-sans)' }}>
-                        Candles
-                        <Toggle label="Candles" checked={spec.theme.kind === 'candles'} disabled={spec.series.length > 1} onChange={on => edit(s => setCandles(s, on))} />
-                    </div>
+            {wrap(<Chip dot={themeDot(spec.theme)} label={THEME_NAMES[spec.theme.mode]} caret active={open === 'theme'} onClick={() => toggle('theme')} />, 'theme', (
+                <Popover width={popW(400)} title="Theme" onClose={() => setOpen(null)} padding={16}>
+                    <SegmentedControl fullWidth size="sm" value={spec.theme.mode} options={spec.series.length > 1 ? THEME_OPTIONS.filter(o => o.value !== 'classic') : THEME_OPTIONS} onChange={mode => edit(s => ({ ...s, theme: { ...s.theme, mode } }))} />
+                    {spec.theme.mode === 'ink' && (
+                        <div className="ui-field" role="group" aria-label="Ink colour">
+                            <span className="ui-field-label">Ink colour</span>
+                            <AccentPicker compact value={spec.theme.ink ?? themeColors('ink').text} onChange={ink => edit(s => ({ ...s, theme: { ...s.theme, ink } }))} />
+                        </div>
+                    )}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxHeight: 'min(480px, 65vh)', overflowY: 'auto', paddingRight: 2 }}>
                         {spec.series.map((s, i) => {
                             const st = styles[i];
@@ -220,7 +216,7 @@ export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, on
                                 <div key={seriesKey(s)} style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: i ? 10 : 2, borderTop: i ? '1px solid var(--border-hairline)' : undefined }}>
                                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, font: '500 13px/18px var(--font-sans)' }}>
-                                            <svg width="20" height="8" aria-hidden><line x1="1" x2="19" y1="4" y2="4" stroke={spec.variant === 'heat' ? 'currentColor' : st.color} strokeWidth="2.5" strokeLinecap="round" strokeDasharray={st.line === 'dotted' ? '1.5 5' : undefined} /></svg>
+                                            <svg width="20" height="8" aria-hidden><line x1="1" x2="19" y1="4" y2="4" stroke={spec.variant === 'heat' ? 'currentColor' : st.color} strokeWidth="2.5" strokeLinecap="round" strokeDasharray={st.line === 'dotted' ? '0 5' : undefined} /></svg>
                                             {s.label}
                                         </span>
                                         <div role="radiogroup" aria-label={`${s.label} line style`} className="ui-seg" style={{ padding: 2 }}>

@@ -3,7 +3,7 @@ import type { ChartSpec, SeriesSpec, ThemeMode, TokenResult, Variant } from '@pl
 
 // `satisfies` fails to compile when a variant or theme is added to the generated types and not named here
 export const VARIANT_NAMES = { heat: 'Tide', hairline: 'Thread', report: 'Ledger', layers: 'Strata', curve: 'Flow', bench: 'Rival' } satisfies Record<Variant, string>;
-export const THEME_NAMES = { dark: 'Dark', light: 'Light', ink: 'Ink', orange: 'Orange' } satisfies Record<ThemeMode, string>;
+export const THEME_NAMES = { dark: 'Dark', light: 'Light', ink: 'Ink', orange: 'Orange', classic: 'Classic' } satisfies Record<ThemeMode, string>;
 
 export const MAX_SERIES = 3;
 export const MAX_ANNOTATIONS = 20;
@@ -28,13 +28,6 @@ export const iso = (ms: number) => new Date(ms).toISOString().slice(0, 16) + ':0
 export const midpoint = (r: ChartSpec['range']) => iso((Date.parse(r.from) + (r.to ? Date.parse(r.to) : Date.now())) / 2);
 export const daysAgo = (n: number) => iso(Date.now() - n * 864e5).slice(0, 10) + 'T00:00:00Z';
 export const without = <K extends keyof ChartSpec>(s: ChartSpec, k: K): ChartSpec => { const c = { ...s }; delete c[k]; return c; };
-
-/** Turns the candle chart on or off. Off removes `theme.kind`, so the chart falls back to its default by series count. */
-export const setCandles = (s: ChartSpec, on: boolean): ChartSpec => {
-    const theme = { ...s.theme };
-    delete theme.kind;
-    return { ...s, theme: on ? { ...theme, kind: 'candles' } : theme };
-};
 
 /** Keep a range within the 730-day cap by moving the end that was not just edited (a live range always moves `from`). */
 export function fitRange(r: ChartSpec['range'], edited: 'from' | 'to'): ChartSpec['range'] {

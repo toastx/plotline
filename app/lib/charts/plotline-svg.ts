@@ -1,7 +1,7 @@
 // Static SVG renderer matching PlotlineChart (used by lib/render.ts for PNG/SVG share cards, thumbnails and downloads).
 // No CSS variables or HTML elements so `@resvg/resvg-js` rasterizes it identically to the browser chart.
 import React from 'react';
-import type { ChartData, ChartSpec, LineStyle, ThemeMode, Variant } from '@plotline/types';
+import type { ChartData, ChartSpec, LineStyle, Theme, ThemeMode, Variant } from '@plotline/types';
 import {
     assertNever, buildModel, fmtDay, fmtPct, fmtSignedUsd, partsText, timeTicks,
 } from './model';
@@ -10,7 +10,7 @@ import { CARD, flow, frame, heightFor } from './layout';
 import { plainMarkdown } from '../markdown';
 import { baseline, textWidth, wrapText } from './text-width';
 import {
-    HEAT_FILL, anchorLevel, anchorPill, candleGeometry, eventPills, geometry, heatSplit, isSeriesVariant, lineRefs, maxPoints, overlays, priceTicks, resolveSeriesStyles, seriesFill, seriesPaths, seriesStroke, thinLine, windowLines,
+    HEAT_FILL, anchorLevel, anchorPill, candleGeometry, candleSwings, eventPills, geometry, heatSplit, isSeriesVariant, lineRefs, lineSwings, maxPoints, overlays, plainStroke, priceTicks, resolveSeriesStyles, seriesFill, seriesPaths, seriesStroke, swingMarks, swingPill, thinLine, windowLines,
     type Fill,
 } from './plotline';
 
@@ -46,8 +46,33 @@ const PALETTES = {
         text: '#27187E', secondary: '#2F2085', tertiary: '#35268E', pos: '#05462D', neg: '#760A28',
         accentInk: '#27187E', hl: '#27187E', onHl: '#FF8600', fill: '#27187E',
     },
+    classic: {
+        bg: '#FFFFFF', surface2: '#F0F3FA', surface3: '#FFFFFF', border: 'rgba(19, 23, 34, 0.1)',
+        text: '#131722', secondary: '#434651', tertiary: '#6A6D78', pos: '#00796B', neg: '#D32F2F',
+        accentInk: '#2962FF', hl: '#2962FF', onHl: '#FFFFFF', fill: '#2962FF',
+    },
 } satisfies Record<ThemeMode, Record<string, string>>;
-export const themeColors = (mode: ThemeMode) => PALETTES[mode];
+
+/** `a` moved `t` (0..1) of the way to `b`, both `#RRGGBB`. */
+const mixHex = (a: string, b: string, t: number) => `#${[1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+/** The card's colours; the ink theme takes its picked `ink` (a `#RRGGBB`) for text, borders and pills instead of orange. */
+export const themeColors = (mode: ThemeMode, ink?: string) => {
+    if (mode !== 'ink' || !ink) return PALETTES[mode];
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(ink.slice(i, i + 2), 16));
+    return {
+        ...PALETTES.ink, border: `rgba(${r}, ${g}, ${b}, 0.2)`, text: ink, secondary: mixHex(ink, '#18181C', 0.1), tertiary: mixHex(ink, '#18181C', 0.18),
+        accentInk: mixHex(ink, '#FFFFFF', 0.3), hl: ink, fill: ink,
+    };
+};
+/** The CSS tokens a picked ink colour overrides on the live card (`.pl`), from the same palette as the SVG. */
+export const inkVars = (theme: Theme): Record<string, string> | undefined => {
+    if (theme.mode !== 'ink' || !theme.ink) return undefined;
+    const t = themeColors('ink', theme.ink);
+    return {
+        '--text-primary': t.text, '--text-secondary': t.secondary, '--text-tertiary': t.tertiary, '--border-hairline': t.border, '--border-strong': t.text,
+        '--accent-fill': t.fill, '--accent-highlight': t.hl, '--accent-ink': t.accentInk,
+    };
+};
 
 const staticColor = (c: string, accentInk: string) => (c === 'var(--accent-ink)' ? accentInk : c);
 
@@ -60,7 +85,7 @@ const fillDef = (f: Fill, id: string, top: number, bottom: number) => f.kind ===
 
 /** Static SVG element tree of the builder's card: the same rows, type, markers, pills and footer as the canvas card, so a PNG is that card. The only thing missing is its interactive toolbar. */
 export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size): El {
-    const th = themeColors(spec.theme.mode);
+    const th = themeColors(spec.theme.mode, spec.theme.ink);
     const { W, k, card, wordmark } = size;
     const H = heightFor(W, spec.aspect);
     const uid = size.id ?? 'pl';
@@ -276,7 +301,7 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
                 const on = i === sel, lit = on || sel === null;
                 const s = isSeriesVariant(variant)
                     ? { ...seriesStroke(variant, on, lines[i].color), opacity: 1 }
-                    : { color: lines[i].color, width: lit ? variant === 'report' ? 2.75 : variant === 'heat' ? 2.25 : 2.5 : 1.5, opacity: lit ? 1 : 0.62, dash: lines[i].line === 'dotted' ? [1.5, 5] : [] };
+                    : { color: lines[i].color, ...plainStroke(lit, lines[i].line), opacity: plainStroke(lit, lines[i].line).alpha };
                 add('path', {
                     d: paths[i].d, fill: 'none', stroke: heat && lit ? `url(#${heatLineId})` : s.color, strokeWidth: s.width, strokeOpacity: s.opacity,
                     strokeDasharray: s.dash.join(' ') || undefined, strokeLinecap: 'round', strokeLinejoin: 'round',
@@ -285,14 +310,8 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
 
             notes.forEach(n => add('circle', { cx: n.ex, cy: n.ey, r: 4, fill: lines[0].color, stroke: th.bg, strokeWidth: 1.5 }));
 
-            // Peak callout for report
-            if (variant === 'report' && sel !== null) {
-                const peakFlip = g.peak.x - g.l < 72;
-                add('circle', { cx: g.peak.x, cy: g.peak.y, r: 4, fill: main, stroke: th.bg, strokeWidth: 1.5 });
-                txt(peakFlip ? g.peak.x + 8 : g.peak.x - 8, Math.max(g.top + 10, g.peak.y - 10),
-                    lines.length > 1 ? g.peak.pctLabel : g.peak.rawPrice, 11,
-                    { w: 500, fill: main, a: peakFlip ? 'start' : 'end', mono: true });
-            }
+            // The high and low of the focused line
+            if (sel !== null) swingDots(lineSwings(vis[focus], g, from, to, swingMarks(spec.theme)), g, main);
 
             // Wallet trade triangles
             o.trades.forEach(tr => add('path', { d: tr.d, fill: tr.kind === 'buy' ? th.pos : th.neg, stroke: th.bg, strokeWidth: 1.5, strokeLinejoin: 'round' }));
@@ -328,23 +347,32 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
         add('g', { transform: `translate(${px} ${py}) scale(${k})` }, ...kids);
     };
 
+    /** Each mark: a ringed dot and its label in a pill, inside the plot box. */
+    const swingDots = (pts: { x: number; y: number; high: boolean; label: string }[], box: { l: number; r: number; top: number; bottom: number }, color: string) => pts.forEach(p => {
+        const pl = swingPill(p, p.label.length * 6.6 + 16, box);
+        add('circle', { cx: p.x, cy: p.y, r: 3.5, fill: th.bg, stroke: color, strokeWidth: 2 });
+        add('rect', { x: pl.left + 0.5, y: pl.top + 0.5, width: pl.w - 1, height: 19, rx: 6, fill: th.bg, stroke: color });
+        txt(pl.left + pl.w / 2, pl.top + 10, p.label, 11, { w: 500, fill: color, a: 'middle', mono: true });
+    });
+
     const candlePlot = () => {
         const { x: px, y: py, w: pw, h: ph } = plot;
         const g = candleGeometry(lines[0], from, to, pw / k, ph / k, m.dt);
-        const label = (x: number, y: number, s: string, anchor?: string) =>
-            h('text', { x, y, fontSize: 12, fill: th.tertiary, textAnchor: anchor, dominantBaseline: 'central', style: { fontFamily: MONO } }, s);
+        const label = (x: number, y: number, s: string, anchor?: string) => txt(x, y, s, 12, { fill: th.tertiary, a: anchor, mono: true });
+        const clipId = `${uid}-cclip`, start = E.length;
         // drawn in plot px (what the canvas uses), scaled and moved into place as one group
-        add('g', { transform: `translate(${px} ${py}) scale(${k})` },
-            ...g.yTicks.flatMap(tk => [h('line', { x1: g.l, x2: g.r, y1: tk.top, y2: tk.top, stroke: th.border, strokeDasharray: '2 4' }), label(0, tk.top, tk.label)]),
-            ...g.xTicks.map(tk => label(tk.left, ph / k - 8, tk.label, 'middle')),
-            ...g.bars.flatMap(b => {
-                const color = b.up ? th.pos : th.neg, x = b.x - g.bw / 2;
-                return [
-                    h('line', { x1: b.x, x2: b.x, y1: b.wick[0], y2: b.wick[1], stroke: color }),
-                    h('rect', { x, y: b.body[0], width: g.bw, height: b.body[1] - b.body[0], fill: color }),
-                ];
-            }),
-        );
+        add('defs', {}, h('clipPath', { id: clipId }, h('rect', { x: g.l, y: g.top, width: g.r - g.l, height: g.bottom - g.top })));
+        g.yTicks.forEach(tk => { add('line', { x1: g.l, x2: g.r, y1: tk.top, y2: tk.top, stroke: th.border, strokeDasharray: '2 4' }); label(0, tk.top, tk.label); });
+        g.xTicks.forEach(tk => label(tk.left, ph / k - 8, tk.label, 'middle'));
+        group({ clipPath: `url(#${clipId})` }, () => {
+            g.bars.forEach(b => {
+                const color = b.up ? th.pos : th.neg;
+                add('line', { x1: b.x, x2: b.x, y1: b.wick[0], y2: b.wick[1], stroke: color });
+                add('rect', { x: b.x - g.bw / 2, y: b.body[0], width: g.bw, height: b.body[1] - b.body[0], fill: color });
+            });
+            swingDots(candleSwings(g.bars, swingMarks(spec.theme)), g, th.text);
+        });
+        add('g', { transform: `translate(${px} ${py}) scale(${k})` }, ...E.splice(start));
     };
     switch (m.kind) {
         case 'candles': candlePlot(); break;

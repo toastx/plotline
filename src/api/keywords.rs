@@ -215,11 +215,16 @@ pub fn keyword_spec(prompt: &str, now: DateTime<Utc>) -> LlmSpec {
         tokens: names.into_iter().map(|(n, _)| n).collect(),
         from,
         theme: match (has("light"), has("dark")) {
+            _ if has("classic") || has("candles") || has("candlestick") || has("candlesticks") => {
+                Some(ThemeMode::Classic)
+            }
             (true, false) => Some(ThemeMode::Light),
             (false, true) => Some(ThemeMode::Dark),
             _ => None,
         },
         variant: Variant::ALL.into_iter().find(|v| has(v.name())),
+        highs: has("high") || has("highs") || has("peak") || has("peaks") || has("ath"),
+        lows: has("low") || has("lows") || has("trough") || has("troughs") || has("bottom") || has("atl"),
         ..LlmSpec::default()
     }
 }

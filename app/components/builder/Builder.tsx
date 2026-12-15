@@ -12,7 +12,7 @@ import { CountdownRing } from '@/components/ui/share';
 import { useAccount } from '@/lib/account';
 import { ApiFailure, createChart, isAbort, previewChart } from '@/lib/client-api';
 import { limitTokens, replaceName, tokensIn } from '@/lib/prompt-fix';
-import { MAX_SERIES, dataKey, describeToken, fitRange, iso, noteIndices, requestSpec, seriesFrom } from '@/lib/spec-edit';
+import { MAX_SERIES, dataKey, describeToken, fitRange, iso, noteIndices, requestSpec, seriesFrom, setAside } from '@/lib/spec-edit';
 import { ChartSkeleton, StageError, StageNote, UnavailableNotice } from './ChartStage';
 import ShareSheet, { type Shared } from './ShareSheet';
 import { RATIO } from '@/lib/charts/layout';
@@ -341,7 +341,6 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
     const onShare = () => {
         setShareError(null);
         setShareOpen(true);
-        if (!shared && !sharing) void create(true);
     };
     const create = async (remember: boolean) => {
         if (!spec) return;
@@ -501,6 +500,7 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
             </main>
             {shareOpen && spec && (
                 <ShareSheet shared={shared} title={spec.title} prices={prices} busy={sharing} error={shareError}
+                    thesis={spec.aside ?? ''} onThesisChange={v => edit(s => setAside(s, v))} onCreate={remember => void create(remember)}
                     userId={me?.id ?? (auth.status === 'in' ? auth.label : 'anon')} onClose={() => setShareOpen(false)} />
             )}
         </div>

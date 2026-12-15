@@ -50,6 +50,18 @@
   --toast-bg: #FF8600; --toast-fg: #18181C; --ink-fill: #FF8600; --on-ink-fill: #18181C;
   --chart-grid: rgba(255, 134, 0, 0.1); --chart-area: rgba(255, 134, 0, 0.16); --overlay-scrim: rgba(0, 0, 0, 0.5);
 }
+/* Classic: a white trading-terminal card with green and red candles. */
+[data-theme="classic"], .pl[data-theme="classic"] {
+  --bg-canvas: #FFFFFF; --bg-tint: #F8F9FD; --surface-1: #FFFFFF; --surface-2: #F0F3FA; --surface-3: #FFFFFF;
+  --border-hairline: rgba(19, 23, 34, 0.1); --border-strong: #131722;
+  --text-primary: #131722; --text-secondary: #434651; --text-tertiary: #6A6D78;
+  --accent-fill: #2962FF; --on-accent-fill: #FFFFFF; --accent-secondary: #2962FF; --accent-highlight: #2962FF; --on-accent-highlight: #FFFFFF;
+  --accent-ink: #2962FF; --positive: #00796B; --negative: #D32F2F;
+  --accent-fill-hover: #1E53E5; --surface-2-hover: #E6EAF5; --ticker-highlight: rgba(41, 98, 255, 0.12);
+  --focus-halo: rgba(41, 98, 255, 0.25); --focus-line: #2962FF;
+  --toast-bg: #131722; --toast-fg: #FFFFFF; --ink-fill: #131722; --on-ink-fill: #FFFFFF;
+  --chart-grid: rgba(19, 23, 34, 0.06); --chart-area: rgba(41, 98, 255, 0.12); --overlay-scrim: rgba(19, 23, 34, 0.4);
+}
 [data-theme="orange"], .pl[data-theme="orange"] {
   --bg-canvas: #FF8600; --bg-tint: #F27D00; --surface-1: #FF9A2E; --surface-2: #FFA040; --surface-3: #FFB257;
   --border-hairline: rgba(39, 24, 126, 0.28); --border-strong: #27187E;

@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { Check, Copy, FileText, Image as ImageIcon, Lock, MapPin, Share2, X } from 'lucide-react';
+import { Check, Copy, FileText, Image as ImageIcon, Link as LinkIcon, Lock, MapPin, Share2, X } from 'lucide-react';
 import type { CreateChartResponse } from '@plotline/types';
 import { Button } from '@/components/ui/core';
 import { Toast } from '@/components/ui/overlays';
 import { fmtDay, fmtPrice } from '@/lib/charts/model';
 import { readShareAppCounts, recordShareApp, splitShareApps, type ShareApp, type ShareAppCounts, type ShareContext } from '@/lib/share-apps';
+import ThesisPanel from './ThesisPanel';
 
 export type Shared = CreateChartResponse & { title: string; remembered: boolean; at?: number };
 type CopyKind = 'link' | 'image' | 'markdown';
@@ -21,7 +22,7 @@ function AppTileIcon({ app }: { app: ShareApp }) {
 }
 
 /** Single-popup YouTube-style Share sheet with home-style platform icons, per-user frequent apps, and independent copy for link, image, and markdown. */
-export default function ShareSheet({ shared, title: fallbackTitle = '', prices = [], busy, error, userId = 'anon', onClose, inline = false, at }: {
+export default function ShareSheet({ shared, title: fallbackTitle = '', prices = [], busy, error, userId = 'anon', onCreate, onClose, inline = false, at, thesis, onThesisChange }: {
     shared: Shared | null;
     title?: string;
     price?: number;
@@ -35,6 +36,8 @@ export default function ShareSheet({ shared, title: fallbackTitle = '', prices =
     inline?: boolean;
     at?: number;
     preview?: ReactNode;
+    thesis?: string;
+    onThesisChange?: (v: string) => void;
 }) {
     const [counts, setCounts] = useState<ShareAppCounts>(() => readShareAppCounts(userId));
     const [done, setDone] = useState<CopyKind | null>(null);
@@ -135,26 +138,49 @@ export default function ShareSheet({ shared, title: fallbackTitle = '', prices =
 
             {error && <p role="alert" style={{ margin: 0, font: '400 14px/20px var(--font-sans)', color: 'var(--negative)' }}>{error}</p>}
 
-            {frequent.length > 0 && renderApps('Frequently shared', frequent)}
-            {renderApps(frequent.length > 0 ? 'More apps' : 'Share to', rest)}
+            {!shared && onCreate ? (
+                <>
+                    {fallbackTitle && (
+                        <div style={{ padding: '8px 14px', borderRadius: 9999, border: '1px solid var(--border-hairline)', font: '400 13px/18px var(--font-sans)', color: 'var(--text-secondary)' }}>
+                            Title: {fallbackTitle}
+                        </div>
+                    )}
+                    {onThesisChange && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                            <span style={{ font: '500 13px/18px var(--font-sans)', color: 'var(--text-secondary)' }}>Thesis (optional)</span>
+                            <ThesisPanel value={thesis ?? ''} onChange={onThesisChange} />
+                        </div>
+                    )}
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                        <Button variant="primary" size="sm" icon={LinkIcon} disabled={busy} onClick={() => onCreate(true)}>
+                            {busy ? 'Creating link…' : 'Create link'}
+                        </Button>
+                    </div>
+                </>
+            ) : (
+                <>
+                    {frequent.length > 0 && renderApps('Frequently shared', frequent)}
+                    {renderApps(frequent.length > 0 ? 'More apps' : 'Share to', rest)}
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div className="ui-share-linkbar">
-                    <span className="ui-share-url">{shared ? shared.url.replace(/^https?:\/\//, '') : busy ? 'Creating link…' : 'Link unavailable'}</span>
-                    <Button variant="primary" size="sm" icon={done === 'link' ? Check : Copy} disabled={!ctx} onClick={() => ctx && void copyText(ctx.link, 'Link copied', 'link')}>
-                        {done === 'link' ? 'Copied' : 'Copy link'}
-                    </Button>
-                </div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <Button variant="secondary" size="sm" fullWidth style={{ flex: 1 }} icon={done === 'image' ? Check : ImageIcon} disabled={!ctx} onClick={() => void copyImage()}>
-                        {done === 'image' ? 'Image copied' : 'Copy image'}
-                    </Button>
-                    <Button variant="secondary" size="sm" fullWidth style={{ flex: 1 }} icon={done === 'markdown' ? Check : FileText} disabled={!ctx}
-                        onClick={() => ctx && void copyText(`[![${ctx.title.replace(/[[\]]/g, '')}](${ctx.png})](${ctx.link})`, 'Markdown copied', 'markdown')}>
-                        {done === 'markdown' ? 'Markdown copied' : 'Copy markdown'}
-                    </Button>
-                </div>
-            </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <div className="ui-share-linkbar">
+                            <span className="ui-share-url">{shared ? shared.url.replace(/^https?:\/\//, '') : busy ? 'Creating link…' : 'Link unavailable'}</span>
+                            <Button variant="primary" size="sm" icon={done === 'link' ? Check : Copy} disabled={!ctx} onClick={() => ctx && void copyText(ctx.link, 'Link copied', 'link')}>
+                                {done === 'link' ? 'Copied' : 'Copy link'}
+                            </Button>
+                        </div>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            <Button variant="secondary" size="sm" fullWidth style={{ flex: 1 }} icon={done === 'image' ? Check : ImageIcon} disabled={!ctx} onClick={() => void copyImage()}>
+                                {done === 'image' ? 'Image copied' : 'Copy image'}
+                            </Button>
+                            <Button variant="secondary" size="sm" fullWidth style={{ flex: 1 }} icon={done === 'markdown' ? Check : FileText} disabled={!ctx}
+                                onClick={() => ctx && void copyText(`[![${ctx.title.replace(/[[\]]/g, '')}](${ctx.png})](${ctx.link})`, 'Markdown copied', 'markdown')}>
+                                {done === 'markdown' ? 'Markdown copied' : 'Copy markdown'}
+                            </Button>
+                        </div>
+                    </div>
+                </>
+            )}
         </div>
     );
 

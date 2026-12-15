@@ -7,14 +7,15 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import type { ChartData, ChartSpec, View } from '@plotline/types';
 import { assertNever, buildModel, fmtDay, fmtPct, fmtPrice, fmtSignedUsd, partsText, timeTicks } from '@/lib/charts/model';
 import {
-    PAD, anchorLevel, anchorPill, candleGeometry, eventPills, fmtHoverDate, geometry, hoverAt, isSeriesVariant, lineRefs, maxPoints, overlays, priceTicks, rangeFrom,
-    HEAT_FILL, heatSplit, seriesFill, seriesPaths, seriesStroke, thinLine, tooltipPos, visibleRanges, windowLines,
+    PAD, anchorLevel, anchorPill, candleGeometry, candleSwings, eventPills, fmtHoverDate, geometry, hoverAt, isSeriesVariant, lineRefs, maxPoints, overlays, priceTicks, rangeFrom,
+    HEAT_FILL, heatSplit, lineSwings, plainStroke, seriesFill, seriesPaths, seriesStroke, swingMarks, swingPill, thinLine, tooltipPos, visibleRanges, windowLines,
 } from '@/lib/charts/plotline';
 import CoingeckoCredit from '@/components/charts/CoingeckoCredit';
+import { inkVars } from '@/lib/charts/plotline-svg';
 import { CARD_W, RATIO } from '@/lib/charts/layout';
 import { MAX_TEXT, iso } from '@/lib/spec-edit';
 import '@/components/charts/plotline.css';
-import { kit } from './canvasKit';
+import { kit, type Kit } from './canvasKit';
 import { fitY, useCanvasView, type Frame } from './useCanvasView';
 
 type PlotlineChartProps = {
@@ -55,6 +56,16 @@ type PlotlineChartProps = {
     /** The emphasised series (`null` = none, the % view): fires with the initial value and on every select/deselect. */
     onFocusChange?: (focus: number | null) => void;
 };
+
+/** Each mark: a ringed dot and its label in a pill, inside the plot box (as the SVG card draws them). */
+function swingDots({ dot, box, text, width }: Kit, pts: { x: number; y: number; high: boolean; label: string }[], g: { l: number; r: number; top: number; bottom: number }, color: string, bg: string, font: string) {
+    for (const p of pts) {
+        const pl = swingPill(p, width(p.label, font) + 16, g);
+        dot(p.x, p.y, 3.5, bg, color, 2);
+        box(pl.left, pl.top, pl.w, 20, 6, bg, color);
+        text(p.label, pl.left + pl.w / 2, pl.top + 10, font, color, 'center');
+    }
+}
 
 /** An annotation as the chart knows it: its text and the candle time it sits on. */
 export type Note = { label: string; t: number };
@@ -168,7 +179,6 @@ export default function MultiLayerCanvas({
         const xTicks = timeTicks(a, b, Math.max(2, Math.floor((g.r - g.l) / 70))).map(k => ({ left: g.x(k.t), label: k.label })).filter(k => k.left > g.l + 20 && k.left < g.r - 20);
         const yTicks = sel === null || (m.kind === 'pct' && lines.length < 2) ? g.yTicks : priceTicks(g, lines[activeIdx].base, H);   // % with none selected, else round prices of the focused series
         const colors = lines.map(l => col(l.color)), main = sel === null ? ink : colors[sel];
-        const w = variant === 'report' ? 2.75 : variant === 'heat' ? 2.25 : 2.5;
         const heat = variant === 'heat';
 
         ctx.clearRect(0, 0, W, H);
@@ -224,18 +234,14 @@ export default function MultiLayerCanvas({
             const on = i === sel, lit = on || sel === null;
             const s = isSeriesVariant(variant)
                 ? { ...seriesStroke(variant, on, colors[i]), alpha: 1 }
-                : { color: heat && lit ? heatStroke : colors[i], width: lit ? w : 1.5, alpha: lit ? 1 : 0.62, dash: lines[i].line === 'dotted' ? [1.5, 5] : [] };
+                : { color: heat && lit ? heatStroke : colors[i], ...plainStroke(lit, lines[i].line) };
             ctx.setLineDash(s.dash);
             ctx.strokeStyle = s.color; ctx.lineWidth = s.width; ctx.globalAlpha = s.alpha;
             ctx.stroke(new Path2D(paths[i].d));
         });
         ctx.setLineDash([]); ctx.globalAlpha = 1;
         notes.forEach(n => dot(n.ex, n.ey, 4, colors[0], bg, 1.5));
-        if (variant === 'report' && sel !== null) {
-            const flip = g.peak.x - g.l < 72;
-            dot(g.peak.x, g.peak.y, 4, main, bg, 1.5);
-            text(lines.length > 1 ? g.peak.pctLabel : g.peak.rawPrice, g.peak.x + (flip ? 8 : -8), Math.max(g.top + 10, g.peak.y - 10), `500 11px ${mono}`, main, flip ? 'left' : 'right');
-        }
+        if (sel !== null) swingDots(kit(ctx), lineSwings(vis[activeIdx], g, a, b, swingMarks(spec.theme)), g, main, bg, `500 11px ${mono}`);
         if (h) {
             seg(h.hx, g.top, h.hx, g.bottom, main, [], 1, 1.5);
             ctx.globalAlpha = 0.75;
@@ -320,6 +326,7 @@ export default function MultiLayerCanvas({
             seg(x.x, x.wick[0], x.x, x.wick[1], color);
             ctx.fillStyle = color; ctx.fillRect(x.x - g.bw / 2, x.body[0], g.bw, x.body[1] - x.body[0]);
         });
+        swingDots(kit(ctx), candleSwings(g.bars, swingMarks(spec.theme)), g, ink, css('--bg-canvas'), `500 11px ${mono}`);
         if (hb) seg(hb.x, g.top, hb.x, g.bottom, dim, [], 0.6);
         ctx.restore();
 
@@ -349,7 +356,7 @@ export default function MultiLayerCanvas({
 
     return (
         <div className={`pl pl-card${transparent ? ' pl-card--clear' : ''}`} data-theme={spec.theme.mode} data-variant={variant}
-            style={{ aspectRatio: RATIO[spec.aspect], maxWidth, marginInline: 'auto' }}>
+            style={{ ...inkVars(spec.theme), aspectRatio: RATIO[spec.aspect], maxWidth, marginInline: 'auto' }}>
             <div className="pl-row">
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, minWidth: 0 }}>
                     {showTitle && (titleEdit !== null ? (

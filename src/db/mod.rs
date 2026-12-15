@@ -140,28 +140,30 @@ pub async fn get_chart(pool: &PgPool, id: &str) -> Result<Option<ChartRow>, AppE
           where i.user_id = c.owner and i.provider = 'web3' limit 1), c.created_at \
          from charts c left join profiles p on p.id = c.owner where c.id = $1"
     );
-    let row =
-        sqlx::query_as::<_, (
+    let row = sqlx::query_as::<
+        _,
+        (
             Json<ChartSpec>,
             Option<f64>,
             Option<Vec<Option<f64>>>,
             String,
             Option<String>,
             DateTime<Utc>,
-        )>(AssertSqlSafe(sql))
-        .bind(id)
-        .fetch_optional(pool)
-        .await?;
-    Ok(
-        row.map(|(spec, anchor_price, anchor_prices, plan, owner_wallet, created_at)| ChartRow {
+        ),
+    >(AssertSqlSafe(sql))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(
+        |(spec, anchor_price, anchor_prices, plan, owner_wallet, created_at)| ChartRow {
             spec: spec.0,
             anchor_price,
             anchor_prices: anchor_prices.unwrap_or_else(|| vec![anchor_price]),
             owner_plan: plan_of(&plan),
             owner_wallet,
             created_at,
-        }),
-    )
+        },
+    ))
 }
 
 /// Cursor = `<created_at micros>_<id>`; ids may contain `_`, so split once.
@@ -319,9 +321,17 @@ mod tests {
 
         // Quota: limit 2, third insert is refused; other users are unaffected.
         for (i, ok) in [true, true, false].into_iter().enumerate() {
-            let inserted = insert_chart(&pool, &format!("id_{i}"), u1, Some(1.5), Some(&[Some(1.5), None]), &spec("t"), Some(2))
-                .await
-                .expect("insert");
+            let inserted = insert_chart(
+                &pool,
+                &format!("id_{i}"),
+                u1,
+                Some(1.5),
+                Some(&[Some(1.5), None]),
+                &spec("t"),
+                Some(2),
+            )
+            .await
+            .expect("insert");
             assert_eq!(inserted, ok);
         }
         assert_eq!(charts_today(&pool, u1).await.expect("count"), 2);

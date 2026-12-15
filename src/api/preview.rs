@@ -256,6 +256,8 @@ pub async fn spec_from_prompt(
         wallet: None,
         theme: Theme {
             mode: parsed.theme.unwrap_or_default(),
+            highs: parsed.highs.then_some(true),
+            lows: parsed.lows.then_some(true),
             ..Theme::default()
         },
         prompt: Some(prompt.to_owned()),

@@ -11,11 +11,14 @@ export const SERIES_BY_MODE: Record<ThemeMode, string[]> = {
     light: SERIES_COLORS, dark: SERIES_COLORS,
     ink: ['#FF8600', '#F1F2F6', '#AEB8FE'],
     orange: ['#27187E', '#095A4F', '#8C1034'],
+    classic: ['#2962FF', '#E65100', '#00796B'],
 };
 
 /** Per-series color and line pattern, honoring `theme.series` overrides with non-colliding defaults. */
 export function resolveSeriesStyles(theme?: Theme, count = 3): { color: string; line: LineStyle }[] {
-    const palette = SERIES_BY_MODE[theme?.mode ?? 'light'];
+    const mode = theme?.mode ?? 'light';
+    // A picked ink colour leads the ink theme's lines, as its orange does
+    const palette = mode === 'ink' && theme?.ink ? [theme.ink, ...SERIES_BY_MODE.ink.slice(1)] : SERIES_BY_MODE[mode];
     // An accent left at the neutral default (or the legacy one) means "the theme's first colour"
     const neutral = [LEGACY_DEFAULT_ACCENT, SERIES_COLORS[0]].includes(theme?.accent?.toUpperCase() ?? '') ? undefined : theme?.accent;
     const raw0 = theme?.series?.[0]?.color ?? neutral;
@@ -99,16 +102,46 @@ export function geometry(lines: PlotLine[], from: number, to: number, W: number,
         if (!stems.length || sx - stems[stems.length - 1].x >= stemStep) stems.push({ t: s1.t[j], x: sx, y: y(s1.pct[j]) });
     }
     const areaPath = `${p1}L${x(s1.t[s1.t.length - 1]).toFixed(1)} ${bottom.toFixed(1)}L${x(s1.t[0]).toFixed(1)} ${bottom.toFixed(1)}Z`;
-    const pk = s1.pct.indexOf(Math.max(...s1.pct));
-    const peak = {
-        x: x(s1.t[pk]),
-        y: y(s1.pct[pk]),
-        priceLabel: `${s1.price.muted}${s1.price.strong}${s1.price.tail}`,
-        pctLabel: fmtPct(s1.pct[pk]),
-        rawPrice: fmtPrice(s1.c[pk]),
-    };
 
-    return { x, y, l, r, top: PAD.t - 8, bottom, zeroY: y(0), yTicks, xTicks, paths, stems, areaPath, peak };
+    return { x, y, l, r, top: PAD.t - 8, bottom, zeroY: y(0), yTicks, xTicks, paths, stems, areaPath };
+}
+
+/** Stroke of a plain (heat, hairline, report) line: `lit` unless another series is focused; dotted is round dots. */
+export const plainStroke = (lit: boolean, line: LineStyle) => ({ width: lit ? 2 : 1.5, alpha: lit ? 1 : 0.62, dash: line === 'dotted' ? [0, 5] : [] });
+
+// ---------- the high and the low ----------
+
+/** Which marks to draw, the same on every style: as the theme says, else the high only. */
+export const swingMarks = (theme: Theme) => ({ highs: theme.highs ?? true, lows: theme.lows ?? false });
+
+export type Swing = { i: number; high: boolean };
+/** The one highest bar (by `hi`) and the one lowest (by `lo`), as wanted. Run over the visible bars only, so they follow the zoom. */
+export function extremes(hi: readonly number[], lo: readonly number[], want: { highs: boolean; lows: boolean }): Swing[] {
+    if (!hi.length) return [];
+    const top = hi.indexOf(Math.max(...hi)), bottom = lo.indexOf(Math.min(...lo));
+    return [...(want.highs ? [{ i: top, high: true }] : []), ...(want.lows && bottom !== top ? [{ i: bottom, high: false }] : [])];
+}
+/** "High $1.23" / "Low $0.98". */
+const markLabel = (high: boolean, price: number) => `${high ? 'High' : 'Low'} ${fmtPrice(price)}`;
+
+/** The high and low of a thinned line inside `a`..`b`, placed on `g` and labelled. */
+export function lineSwings(l: PlotLine, g: Geometry, a: number, b: number, want: { highs: boolean; lows: boolean }) {
+    const i0 = lowerBound(l.t, a), v = l.pct.slice(i0, lowerBound(l.t, b + 1));
+    return extremes(v, v, want).map(s => ({ x: g.x(l.t[i0 + s.i]), y: g.y(v[s.i]), high: s.high, label: markLabel(s.high, l.c[i0 + s.i]) }));
+}
+
+/** The high and low of candle bars: the highest wick top and the lowest wick bottom. */
+export const candleSwings = (bars: Bar[], want: { highs: boolean; lows: boolean }) =>
+    extremes(bars.map(b => b.c[2]), bars.map(b => b.c[3]), want).map(({ i, high }) => {
+        const b = bars[i];
+        return { x: b.x, y: high ? b.wick[0] : b.wick[1], high, label: markLabel(high, b.c[high ? 2 : 3]) };
+    });
+
+/** A mark's label pill (`w` wide, 20 high): above a high and below a low; without room there, beside the point. Always inside the plot. */
+export function swingPill(p: { x: number; y: number; high: boolean }, w: number, box: { l: number; r: number; top: number; bottom: number }) {
+    const top = p.high ? p.y - 28 : p.y + 8;
+    if (top >= box.top && top + 20 <= box.bottom) return { left: Math.min(Math.max(p.x - w / 2, box.l), box.r - w), top, w };
+    return { left: p.x + 10 + w <= box.r ? p.x + 10 : p.x - 10 - w, top: Math.min(Math.max(p.y - 10, box.top), box.bottom - 20), w };
 }
 
 export type Pt = [number, number];
@@ -250,7 +283,7 @@ export function bucket(k: Candle[], lo: number, n: number): Candle[] {
 }
 
 /** One candle in plot px. `wick` and `body` are [top, bottom] y. */
-type Bar = { c: Candle; x: number; up: boolean; wick: [number, number]; body: [number, number] };
+export type Bar = { c: Candle; x: number; up: boolean; wick: [number, number]; body: [number, number] };
 
 /**
  * Candles over the full plot between `from` and `to`, merged until a bar is about 4px wide; `dt` is the seconds one candle spans.

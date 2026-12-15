@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { buildModel } from './model.ts';
-import { anchorLevel, bucket, candleGeometry, geometry, curvePath, eventPills, hoverAt, lineRefs, maxPoints, overlays, rangeFrom, resolveSeriesStyles, seriesPaths, smoothStepPath, thinLine, tooltipPos, visibleRanges, windowLines } from './plotline.ts';
+import { anchorLevel, bucket, candleGeometry, geometry, extremes, swingPill, curvePath, eventPills, hoverAt, lineRefs, maxPoints, overlays, rangeFrom, resolveSeriesStyles, seriesPaths, smoothStepPath, thinLine, tooltipPos, visibleRanges, windowLines } from './plotline.ts';
 
 const day = 86400, t0 = Date.UTC(2026, 8, 1) / 1000;
 const candles = (n: number, f: (i: number) => number) => Array.from({ length: n }, (_, i) => [t0 + i * day, f(i), f(i), f(i), f(i), 1] as [number, number, number, number, number, number]);
@@ -128,7 +128,6 @@ test('focus switches primary geometry and hover ring to the selected token', () 
     const { m, lines, g } = world({});
     const g1 = geometry(lines, m.t0, m.t1, 800, 360, [], 1);
     assert.notEqual(g1.stems[5].y, g.stems[5].y);
-    assert.equal(g1.peak.rawPrice, '$2.00');
     const h1 = hoverAt(lines, g1, t0 + 10 * day, 1);
     assert.equal(h1.hy1, g1.y(lines[1].pct[10]));
     assert.equal(h1.ys[1].focus, true);
@@ -186,7 +185,10 @@ test('the kind defaults by series count and the area kind carries the anchor lev
     assert.deepEqual(lineRefs(m, lines), [level.v]);
     const forced = buildModel({ ...(spec as object), theme: { ...(spec as { theme: object }).theme, kind: 'pct' } } as never, { ...(one as object) } as never);
     assert.equal(anchorLevel(forced, windowLines(forced, forced.t0)), undefined);
-    assert.equal(buildModel({ ...(spec as object), theme: { ...(spec as { theme: object }).theme, kind: 'candles' } } as never, { ...(one as object) } as never).kind, 'candles');
+    const theme = (o: object) => ({ ...(spec as object), theme: { ...(spec as { theme: object }).theme, ...o } }) as never;
+    assert.equal(buildModel(theme({ mode: 'classic' }), one).kind, 'candles');              // classic is the candlestick theme
+    assert.equal(buildModel(theme({ mode: 'classic' }), data).kind, 'pct');                 // candles draw one series only
+    assert.equal(buildModel(theme({ kind: 'candles' }), one).kind, 'area');                 // and only in classic
 });
 
 test('thinLine uses time-anchored M4 decimation: stable under pan, preserves spikes, draws all when sparse', () => {
@@ -251,4 +253,22 @@ test('seriesPaths closes each sampled line down to the plot bottom', () => {
     assert.ok(p.d.startsWith('M') && p.area.startsWith(p.d));
     assert.ok(p.area.endsWith(`L${g.x(lines[0].t[lines[0].t.length - 1]).toFixed(1)} ${g.bottom.toFixed(1)}L${g.l.toFixed(1)} ${g.bottom.toFixed(1)}Z`));
     assert.equal(seriesPaths(lines, g, 'layers')[1].d, g.paths[1]);
+});
+
+test('only the one high and the one low are marked, as wanted', () => {
+    const v = [0, 10, 4, 9, 2, 8, 20, 12, 15];
+    assert.deepEqual(extremes(v, v, { highs: true, lows: true }), [{ i: 6, high: true }, { i: 0, high: false }]);
+    assert.deepEqual(extremes(v, v, { highs: true, lows: false }), [{ i: 6, high: true }]);
+    assert.deepEqual(extremes([1, 1], [1, 1], { highs: true, lows: true }), [{ i: 0, high: true }]);   // flat: one mark, not two on one bar
+    assert.deepEqual(extremes([], [], { highs: true, lows: true }), []);
+});
+
+test('a swing pill sits above a high, below a low, and never leaves the plot', () => {
+    const box = { l: 50, r: 400, top: 30, bottom: 300 };
+    assert.deepEqual(swingPill({ x: 200, y: 150, high: true }, 60, box), { left: 170, top: 122, w: 60 });
+    assert.deepEqual(swingPill({ x: 200, y: 150, high: false }, 60, box), { left: 170, top: 158, w: 60 });
+    assert.deepEqual(swingPill({ x: 200, y: 35, high: true }, 60, box), { left: 210, top: 30, w: 60 });     // no room above: beside
+    assert.deepEqual(swingPill({ x: 380, y: 295, high: false }, 60, box), { left: 310, top: 280, w: 60 });  // and left of it at the right edge
+    assert.equal(swingPill({ x: 52, y: 150, high: true }, 60, box).left, 50);
+    assert.equal(swingPill({ x: 398, y: 150, high: true }, 60, box).left, 340);
 });

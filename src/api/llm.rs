@@ -38,6 +38,10 @@ pub struct LlmSpec {
     pub theme: Option<ThemeMode>,
     #[serde(default)]
     pub title: Option<String>,
+    #[serde(default)]
+    pub highs: bool,
+    #[serde(default)]
+    pub lows: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -82,7 +86,7 @@ fn lenient_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<DateTime<Utc>>,
 /// different tomorrow.
 pub fn cache_key(prompt: &str, today: NaiveDate) -> String {
     let normalised = prompt.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-    Sha256::digest(format!("{today}|{normalised}"))
+    Sha256::digest(format!("v2|{today}|{normalised}"))
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
@@ -103,7 +107,7 @@ fn schema() -> Value {
     json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["tokens", "from", "to", "anchor", "annotations", "variant", "theme", "title"],
+        "required": ["tokens", "from", "to", "anchor", "annotations", "variant", "theme", "title", "highs", "lows"],
         "properties": {
             "tokens": { "type": "array", "items": { "type": "string" } },
             "from": nullable("string"),
@@ -132,7 +136,9 @@ fn schema() -> Value {
             },
             "variant": { "type": ["string", "null"], "enum": variants },
             "theme": { "type": ["string", "null"], "enum": themes },
-            "title": { "type": "string" }
+            "title": { "type": "string" },
+            "highs": { "type": "boolean" },
+            "lows": { "type": "boolean" }
         }
     })
 }
@@ -147,7 +153,9 @@ fn system_prompt(today: NaiveDate) -> String {
          anchor: only when the user says they called or published at a moment (kind called or published), else null. \
          annotations: events the user asks to mark, with a short label of at most 12 characters. \
          variant: the style id, one of {variants}; the user may say the id or the name in brackets (\"tide\" or \"heat\" is heat), answer with the id; only if the user names a style, else null. \
-         theme: one of {themes}, only if the user asks for one, else null. title: a short chart title."
+         theme: one of {themes}, only if the user asks for one, else null. title: a short chart title. \
+         highs: true only when the user asks to mark or show highs, peaks, or all-time highs, else false. \
+         lows: true only when the user asks to mark or show lows, bottoms, or troughs, else false."
     )
 }
 

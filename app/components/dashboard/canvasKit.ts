@@ -28,3 +28,4 @@ export const kit = (ctx: CanvasRenderingContext2D) => ({
     },
     width: (s: string, font: string) => { ctx.font = font; return ctx.measureText(s).width; },
 });
+export type Kit = ReturnType<typeof kit>;

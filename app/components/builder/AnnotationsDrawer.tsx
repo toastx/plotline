@@ -4,10 +4,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Check, ChevronRight, Newspaper, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import type { ChartData, ChartSpec } from '@plotline/types';
 import { Button, TextField } from '@/components/ui/core';
-import { SegmentedControl } from '@/components/ui/forms';
+import { SegmentedControl, Toggle } from '@/components/ui/forms';
 import { insightsFrom, newsFrom, type Suggestion } from '@/lib/annotation-suggestions';
 import { getNews, isAbort } from '@/lib/client-api';
 import { fmtDay, fmtPrice, nearest } from '@/lib/charts/model';
+import { swingMarks } from '@/lib/charts/plotline';
 import { MAX_ANNOTATIONS, MAX_TEXT, iso, midpoint, rangeLabel, statsKey } from '@/lib/spec-edit';
 import type { Edit } from './SpecChips';
 
@@ -73,6 +74,8 @@ export default function AnnotationsDrawer({ open, spec, data, edit, onClose, vie
         setDraftAt('');
     };
     const day = (i: number) => fmtDay(Date.parse(notes[i].at) / 1000);
+    const byTime = notes.map((_, i) => i).sort((a, b) => Date.parse(notes[a].at) - Date.parse(notes[b].at));
+    const marks = swingMarks(spec.theme);
 
     // Price of each series at the selected note's time, so the note can be checked against the line
     const at = one >= 0 ? Date.parse(notes[one].at) / 1000 : 0;
@@ -122,10 +125,19 @@ export default function AnnotationsDrawer({ open, spec, data, edit, onClose, vie
                                 disabled={full && pending < 0} onChange={e => setDraftAt(e.target.value)} />
                             <Button variant="secondary" size="sm" icon={Plus} disabled={!draft.trim() || (full && pending < 0)} onClick={submit}>Add annotation</Button>
                         </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 16, font: '500 13px/18px var(--font-sans)' }}>
+                            <span style={{ ...mono, flex: 1 }}>Mark on chart</span>
+                            {(['highs', 'lows'] as const).map(k => (
+                                <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                                    {k === 'highs' ? 'High' : 'Low'}
+                                    <Toggle label={`Mark the ${k === 'highs' ? 'high' : 'low'}`} checked={marks[k]} onChange={on => edit(sp => ({ ...sp, theme: { ...sp.theme, [k]: on } }))} />
+                                </span>
+                            ))}
+                        </div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1, minHeight: 0, overflowY: 'auto' }}>
                             {notes.length === 0
                                 ? <span style={{ font: '400 13px/18px var(--font-sans)', color: 'var(--text-tertiary)' }}>No annotations yet. Add one above or pick from Suggested.</span>
-                                : notes.map((n, i) => (
+                                : byTime.map(i => { const n = notes[i]; return (
                                     <div key={i} className="bld-note-row">
                                         <button type="button" className="bld-note-open" onClick={() => onView(i)}>
                                             <span style={{ width: 8, height: 8, flex: 'none', borderRadius: 9999, background: 'var(--text-primary)' }} />
@@ -135,7 +147,7 @@ export default function AnnotationsDrawer({ open, spec, data, edit, onClose, vie
                                         </button>
                                         <button type="button" className="bld-note-x" aria-label={`Remove ${n.label || 'note'} from chart`} onClick={() => remove(i)}><X size={14} /></button>
                                     </div>
-                                ))}
+                                ); })}
                         </div>
                     </>
                 )}

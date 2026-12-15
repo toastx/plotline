@@ -39,13 +39,17 @@ export type Annotation = { at: string, label: string, short?: string, };
  */
 export type WalletSpec = { address: string, token: string, };
 
-export type ThemeMode = "dark" | "light" | "ink" | "orange";
+export type ThemeMode = "dark" | "light" | "ink" | "orange" | "classic";
 
 export type LineStyle = "solid" | "dotted";
 
 export type SeriesTheme = { color?: string, line?: LineStyle, };
 
-export type Theme = { mode: ThemeMode, accent: string, series?: Array<SeriesTheme>, kind?: ChartKind, };
+export type Theme = { mode: ThemeMode, accent: string, series?: Array<SeriesTheme>, kind?: ChartKind, 
+/**
+ * The ink theme's colour (text, borders, pills); its orange when absent.
+ */
+ink?: string, highs?: boolean, lows?: boolean, };
 
 /**
  * Stored, immutable-per-id description of a chart (what the LLM produces).

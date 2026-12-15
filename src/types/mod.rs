@@ -142,11 +142,13 @@ pub enum ThemeMode {
     Light,
     Ink,
     Orange,
+    /// White card, green and red candlesticks.
+    Classic,
 }
 
 impl ThemeMode {
     /// Every mode, for the LLM schema and prompt; the `theme_modes_are_all_listed` test checks it.
-    pub const ALL: [Self; 4] = [Self::Dark, Self::Light, Self::Ink, Self::Orange];
+    pub const ALL: [Self; 5] = [Self::Dark, Self::Light, Self::Ink, Self::Orange, Self::Classic];
 
     /// The wire name, identical to the serde one.
     pub const fn name(self) -> &'static str {
@@ -155,6 +157,7 @@ impl ThemeMode {
             Self::Light => "light",
             Self::Ink => "ink",
             Self::Orange => "orange",
+            Self::Classic => "classic",
         }
     }
 }
@@ -197,6 +200,16 @@ pub struct Theme {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub kind: Option<ChartKind>,
+    /// The ink theme's colour (text, borders, pills); its orange when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ink: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub highs: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lows: Option<bool>,
 }
 
 impl Default for Theme {
@@ -206,6 +219,9 @@ impl Default for Theme {
             accent: "#758BFD".into(),
             series: None,
             kind: None,
+            ink: None,
+            highs: None,
+            lows: None,
         }
     }
 }
@@ -722,7 +738,7 @@ mod tests {
 
     #[test]
     fn theme_modes_are_all_listed() {
-        assert_eq!(ThemeMode::ALL.len(), 4);
+        assert_eq!(ThemeMode::ALL.len(), 5);
         for (i, m) in ThemeMode::ALL.iter().enumerate() {
             let json = serde_json::to_string(m).expect("serialize");
             assert_eq!(json, format!("\"{}\"", m.name()));

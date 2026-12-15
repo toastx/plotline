@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { ChartSpec } from '@plotline/types';
-import { MAX_ASIDE, dataKey, daysAgo, describeToken, noteIndices, presetOf, setAside, setCandles } from './spec-edit.ts';
+import { MAX_ASIDE, dataKey, daysAgo, describeToken, noteIndices, presetOf, setAside } from './spec-edit.ts';
 
 const spec: ChartSpec = { v: 1, variant: 'heat', title: 't', series: [], range: { from: '2026-09-01T00:00:00Z', to: null }, annotations: [], theme: { mode: 'dark', accent: '#4ADE80' }, aspect: '16:9' };
 
@@ -15,14 +15,6 @@ test('a clicked pill maps back to the nearest annotation with its text, each use
     const s = { ...spec, annotations: [{ at: at(2), label: 'Listing' }, { at: at(20), label: 'Listing' }, { at: at(9), label: 'Burn' }] };
     expect(noteIndices(s, [{ label: 'Listing', t: t(19) }, { label: 'Listing', t: t(3) }, { label: 'Burn', t: t(9) }])).toEqual([1, 0, 2]);
     expect(noteIndices(s, [{ label: 'Gone', t: t(1) }])).toEqual([]);
-});
-
-test('the candles toggle sets theme.kind, clears it again, and never refetches', () => {
-    const on = setCandles(spec, true);
-    expect(on.theme).toEqual({ ...spec.theme, kind: 'candles' });
-    expect(dataKey(on)).toBe(dataKey(spec));
-    expect(setCandles(on, false)).toEqual(spec);
-    expect('kind' in setCandles(on, false).theme).toBe(false);
 });
 
 test('the note edit reaches the spec, stays cosmetic, and a blank note removes it', () => {

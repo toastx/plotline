@@ -79,6 +79,9 @@ pub fn validate(spec: &ChartSpec, now: DateTime<Utc>) -> Result<(), AppError> {
     if !valid_hex(&spec.theme.accent) {
         return invalid("theme.accent must look like #4ADE80");
     }
+    if spec.theme.ink.as_deref().is_some_and(|c| !valid_hex(c)) {
+        return invalid("theme.ink must look like #FF8600");
+    }
     if let Some(series) = &spec.theme.series {
         if series.len() > MAX_SERIES {
             return invalid("theme.series supports at most 3 entries");

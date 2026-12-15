@@ -5,7 +5,7 @@ import type { ThemeMode } from '@plotline/types';
 import { SERIES_BY_MODE } from './plotline.ts';
 import { themeColors } from './plotline-svg.ts';
 
-const MODES: ThemeMode[] = ['light', 'dark', 'ink', 'orange'];
+const MODES: ThemeMode[] = ['light', 'dark', 'ink', 'orange', 'classic'];
 const css = fs.readFileSync(new URL('../../app/tokens.css', import.meta.url), 'utf8');
 /** `--name: value` pairs of the block whose selector starts with `sel`, laid over `:root` (light) like the cascade does. */
 const tokens = (mode: ThemeMode) => {

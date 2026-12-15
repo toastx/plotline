@@ -101,7 +101,11 @@ pub async fn create(
     }
 
     let anchor = match spec.anchor {
-        Some(_) => builder::build(&state.cg, state.db.as_ref(), &spec, now, &[]).await?.anchor,
+        Some(_) => {
+            builder::build(&state.cg, state.db.as_ref(), &spec, now, &[])
+                .await?
+                .anchor
+        }
         None => None,
     };
     let anchor_price = anchor.as_ref().map(|a| a.price);
