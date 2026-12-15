@@ -1,6 +1,6 @@
 // Browser client for the Rust API: preview and token search work signed out (per-IP limit); /v1/charts and /v1/me need a session.
 import type {
-    ApiError, ChartListResponse, CreateChartRequest, CreateChartResponse, MeResponse, PreviewRequest, PreviewResponse, PricesResponse, StatsRequest, StatsResponse, TokenResult, TokenSearchResponse,
+    ApiError, ChartListResponse, CreateChartRequest, CreateChartResponse, MeResponse, NewsRequest, NewsResponse, PreviewRequest, PreviewResponse, PricesResponse, SeriesSpec, StatsRequest, StatsResponse, TokenResult, TokenSearchResponse,
 } from '@plotline/types';
 import { DEV_AUTH, supabase } from './auth.ts';
 
@@ -73,6 +73,8 @@ export const searchTokens = (q: string, signal?: AbortSignal) =>
 export const getPrices = (signal?: AbortSignal) => call<PricesResponse>('/v1/prices', signal, undefined, true);
 /** Value tiles for the chart's series. Anonymous like previews, and counted against the same per-minute budget. */
 export const getStats = (body: StatsRequest, signal?: AbortSignal) => call<StatsResponse>('/v1/charts/stats', signal, body, true);
+/** Headlines for the chart's series and range. Anonymous like stats. */
+export const getNews = (body: NewsRequest, signal?: AbortSignal) => call<NewsResponse>('/v1/charts/news', signal, body, true);
 export const getMe = (signal?: AbortSignal) => call<MeResponse>('/v1/me', signal);
 export const listCharts = (cursor?: string | null, signal?: AbortSignal) =>
     call<ChartListResponse>(`/v1/charts?limit=20${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, signal);

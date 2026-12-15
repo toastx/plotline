@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { insightsFrom } from './annotation-suggestions.ts';
+import { insightsFrom, newsFrom } from './annotation-suggestions.ts';
 
 const day = 86400, t0 = 1_788_000_000;
 // 30 daily closes: up to 130 on day 10, a 40% fall to 78 on day 20, then flat
@@ -16,4 +16,11 @@ test('suggestions name the high, the low and the fall, oldest first, each on its
     expect(s.find(x => x.short === 'AAA low')?.t).toBe(t0 + 20 * day);
     expect(s.some(x => x.short === 'AAA drawdown' && x.title.includes('40%'))).toBe(true);
     expect(s.every(x => x.type === 'insight' && x.title.length <= 120)).toBe(true);
+});
+
+test('news items become suggestions in seconds, oldest first, and only http(s) links survive', () => {
+    const n = (t: number, url: string) => ({ t, title: `T${t}`, source: 'Wire', url, desc: '' });
+    const s = newsFrom([n(2000, 'https://a.test/x'), n(1000, 'javascript:alert(1)'), n(1500, 'http://b.test')]);
+    expect(s.map(x => x.t)).toEqual([1.5, 2]);
+    expect(s.every(x => x.type === 'news' && x.short === 'Wire')).toBe(true);
 });

@@ -30,7 +30,7 @@ export function resolveSeriesStyles(theme?: Theme, count = 3): { color: string; 
 }
 export const PAD = { l: 52, r: 12, t: 40, b: 28 };
 const DAY = 86400;
-const RANGE_SPANS: Record<string, number> = { '1D': DAY, '7D': 7 * DAY, '1M': 30 * DAY, '3M': 90 * DAY, '1Y': 365 * DAY };
+const RANGE_SPANS: Record<string, number> = { '1D': DAY, '7D': 7 * DAY, '1M': 30 * DAY, '3M': 90 * DAY };
 const STEPS = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
 
 export type PlotLine = {
@@ -325,15 +325,20 @@ const tri = (x: number, y: number, s: number, up: boolean) => up
     : `M${x - s} ${y - s * 0.8}L${x + s} ${y - s * 0.8}L${x} ${y + s}Z`;
 
 /**
- * Toolbar ranges for this data: the ones shorter than the loaded span that still hold at least 6 candles, then ALL.
+ * Toolbar ranges for this data: the ones no longer than the loaded span (to the day) that still hold at least 6 candles,
+ * then ALL, unless the longest of them already is the whole span.
  * They are client-side windows into the loaded data, not refetches.
  */
 export function visibleRanges(m: Model): string[] {
-    const span = m.t1 - m.t0;
-    return [...Object.keys(RANGE_SPANS).filter(k => RANGE_SPANS[k] < span && RANGE_SPANS[k] / m.dt >= 6), 'ALL'];
+    const fit = Object.keys(RANGE_SPANS).filter(k => RANGE_SPANS[k] < m.t1 - m.t0 + DAY && RANGE_SPANS[k] / m.dt >= 6);
+    const last = fit.at(-1);
+    return last && rangeFrom(m, last) === m.t0 ? fit : [...fit, 'ALL'];
 }
-/** Window start (unix seconds) for a toolbar range. */
-export const rangeFrom = (m: Model, key: string) => (key === 'ALL' || !RANGE_SPANS[key] ? m.t0 : Math.max(m.t0, m.t1 - RANGE_SPANS[key]));
+/** Window start (unix seconds) for a toolbar range; a window that would start within a day of the data's start takes all of it. */
+export const rangeFrom = (m: Model, key: string) => {
+    const from = m.t1 - (RANGE_SPANS[key] || Infinity);
+    return from - m.t0 < DAY ? m.t0 : from;
+};
 
 /** Signed percent with exactly one decimal, even above 100% (the tooltip's "+12.4%"). */
 const pct1 = (p: number) => `${p < 0 ? '−' : '+'}${Math.abs(p).toFixed(1)}%`;

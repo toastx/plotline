@@ -17,12 +17,12 @@ const LEVELS = 8;
 const TAU = Math.PI * 2;
 
 /** Halftone backdrop: a line drawn as a dot matrix. Dots swell along the line and its area, and near the pointer. */
-export default function DotField({ field, className }: { field: Field; className?: string }) {
+export default function DotField({ field, className, still }: { field: Field; className?: string; /** Draw once (and on resize) instead of animating, like reduced motion. */ still?: boolean }) {
     const ref = useRef<HTMLCanvasElement>(null);
     useEffect(() => {
         const cv = ref.current, ctx = cv?.getContext('2d');
         if (!cv || !ctx) return;
-        const calm = prefersReducedMotion();
+        const calm = still || prefersReducedMotion();
         const blue: number[][] = Array.from({ length: LEVELS }, () => []);
         const ink: number[] = [];
         const start = performance.now();
@@ -95,6 +95,6 @@ export default function DotField({ field, className }: { field: Field; className
         resize();
         if (!calm) { addEventListener('mousemove', onMove); loop(); }
         return () => { cancelAnimationFrame(raf); io.disconnect(); ro.disconnect(); removeEventListener('mousemove', onMove); };
-    }, [field]);
+    }, [field, still]);
     return <canvas ref={ref} aria-hidden="true" className={className} />;
 }

@@ -10,8 +10,10 @@ import { SignInPopover } from '@/components/ui/overlays';
 import { ThumbnailCard } from '@/components/ui/share';
 import { useAccount, useSignIn } from '@/lib/account';
 import { LOGIN_CONFIGURED } from '@/lib/auth';
+import DotField, { NEW_CHAT_FIELD } from '@/components/home/DotField';
 import { fmtPrice } from '@/lib/charts/model';
 import { ApiFailure, isAbort, listCharts } from '@/lib/client-api';
+import '@/components/home/landing.css';
 
 /** `/charts`: the signed-in user's charts, newest first, 20 at a time. Hover a card to re-share it. */
 export default function MyChartsView() {
@@ -70,9 +72,12 @@ export default function MyChartsView() {
     };
 
     return (
-        <div style={{ minHeight: '100vh', background: 'var(--bg-tint)', color: 'var(--text-primary)' }}>
+        <div style={{ position: 'relative', minHeight: '100vh', background: 'var(--bg-tint)', color: 'var(--text-primary)' }}>
+            <div aria-hidden="true" style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100vh', opacity: 0.5, pointerEvents: 'none' }}>
+                <DotField field={NEW_CHAT_FIELD} className="h3-field" />
+            </div>
             <SiteHeader account={account} padX={80} maxWidth={1520} showUsage={false} />
-            <main style={{ width: 1280, maxWidth: '100%', boxSizing: 'border-box', margin: '0 auto', padding: '48px 24px 96px', display: 'flex', flexDirection: 'column', gap: 48 }}>
+            <main style={{ position: 'relative', zIndex: 2, width: 1280, maxWidth: '100%', boxSizing: 'border-box', margin: '0 auto', padding: '48px 24px 96px', display: 'flex', flexDirection: 'column', gap: 48 }}>
                 <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 24, flexWrap: 'wrap' }}>
                     <h1 style={{ margin: 0, font: '400 var(--display-2-size)/var(--display-2-lh) var(--font-sans)', letterSpacing: 'var(--display-2-track)' }}>My charts</h1>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 12, paddingBottom: 10 }}>

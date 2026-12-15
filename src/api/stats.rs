@@ -25,17 +25,17 @@ use crate::{
     types::{SeriesClass, SeriesSpec, SeriesStats, StatsRequest, StatsResponse},
 };
 
-const TOKENS: &str = "/onchain/networks/solana/tokens";
-const TTL: Duration = Duration::from_secs(60);
+pub(super) const TOKENS: &str = "/onchain/networks/solana/tokens";
+pub(super) const TTL: Duration = Duration::from_secs(60);
 
 #[derive(Deserialize)]
-struct Data<T> {
-    data: T,
+pub(super) struct Data<T> {
+    pub(super) data: T,
 }
 
 #[derive(Deserialize)]
-struct Attrs<T> {
-    attributes: T,
+pub(super) struct Attrs<T> {
+    pub(super) attributes: T,
 }
 
 #[derive(Deserialize)]
@@ -86,12 +86,13 @@ struct Flow {
 }
 
 /// GET and parse; `None` when CoinGecko has no data (a 404).
-async fn fetch<T: DeserializeOwned>(
+pub(super) async fn fetch<T: DeserializeOwned>(
     cg: &CoinGecko,
     path: &str,
     query: &[(&str, String)],
+    ttl: Duration,
 ) -> Result<Option<T>, AppError> {
-    match cg.get(path, query, TTL).await {
+    match cg.get(path, query, ttl).await {
         Ok(body) => parse(&body).map(Some),
         Err(AppError::TokenNotFound { .. }) => Ok(None),
         Err(e) => Err(e),
@@ -110,7 +111,7 @@ async fn markets(cg: &CoinGecko, ids: &[&str]) -> Result<HashMap<String, MarketR
         ("ids", ids.join(",")),
         ("per_page", ids.len().to_string()),
     ];
-    let rows = fetch::<Vec<MarketRow>>(cg, "/coins/markets", &query).await?;
+    let rows = fetch::<Vec<MarketRow>>(cg, "/coins/markets", &query, TTL).await?;
     Ok(rows
         .unwrap_or_default()
         .into_iter()
@@ -123,7 +124,7 @@ async fn tokens(cg: &CoinGecko, mints: &[&str]) -> Result<HashMap<String, Token>
     if mints.is_empty() {
         return Ok(HashMap::new());
     }
-    let tokens = fetch::<Data<Vec<Attrs<Token>>>>(cg, &format!("{TOKENS}/multi/{}", mints.join(",")), &[]).await?;
+    let tokens = fetch::<Data<Vec<Attrs<Token>>>>(cg, &format!("{TOKENS}/multi/{}", mints.join(",")), &[], TTL).await?;
     Ok(tokens
         .map(|t| t.data)
         .unwrap_or_default()
@@ -134,7 +135,7 @@ async fn tokens(cg: &CoinGecko, mints: &[&str]) -> Result<HashMap<String, Token>
 
 /// Swaps in the last 24h summed over the token's top pools; `None` without pools.
 async fn txns(cg: &CoinGecko, mint: &str) -> Result<Option<f64>, AppError> {
-    let pools = fetch::<Data<Vec<Attrs<Pool>>>>(cg, &format!("{TOKENS}/{mint}/pools"), &[]).await?;
+    let pools = fetch::<Data<Vec<Attrs<Pool>>>>(cg, &format!("{TOKENS}/{mint}/pools"), &[], TTL).await?;
     let swaps = pools.map(|p| p.data).unwrap_or_default().into_iter().map(|p| {
         let flow = p.attributes.transactions.h24;
         flow.buys + flow.sells
@@ -143,7 +144,7 @@ async fn txns(cg: &CoinGecko, mint: &str) -> Result<Option<f64>, AppError> {
 }
 
 async fn holders(cg: &CoinGecko, mint: &str) -> Result<Option<f64>, AppError> {
-    let info = fetch::<Data<Attrs<Info>>>(cg, &format!("{TOKENS}/{mint}/info"), &[]).await?;
+    let info = fetch::<Data<Attrs<Info>>>(cg, &format!("{TOKENS}/{mint}/info"), &[], TTL).await?;
     Ok(info.and_then(|i| i.data.attributes.holders?.count).map(|n| n as f64))
 }
 

@@ -22,6 +22,7 @@ use crate::{
     api::{
         coingecko::CoinGecko,
         llm::Llm,
+        news,
         preview::{self, Limiter},
         prices, stats,
     },
@@ -92,6 +93,7 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
     let open = Router::new()
         .route("/v1/charts/preview", post(preview::preview))
         .route("/v1/charts/stats", post(stats::stats))
+        .route("/v1/charts/news", post(news::news))
         .route("/v1/tokens/search", get(preview::token_search))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

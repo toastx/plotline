@@ -177,9 +177,6 @@ button.ui-chip:hover { background: var(--surface-2-hover); }
 .bld-main { flex: 1; min-height: 0; width: 100%; max-width: max(1440px, 72vw); box-sizing: border-box; margin: 0 auto; padding: 0 clamp(12px, 2vw, 24px) clamp(10px, 2vh, 20px); display: flex; flex-direction: column; gap: clamp(10px, 1.6vh, 20px); }
 .bld-row { display: grid; grid-template-columns: 1fr minmax(0, clamp(360px, 50vw, 720px)) 1fr; gap: clamp(10px, 1.4vw, 20px); align-items: start; }
 @media (max-width: 1100px) { .bld-row { grid-template-columns: minmax(0, 1fr) auto; } .bld-row > :first-child { display: none; } }
-/* The chart card's range control fits from 1100px; below that the range chip in the chip row does the job */
-@media (max-width: 1099px) { .bld-range-ctl { display: none; } }
-@media (min-width: 1100px) { .bld-range-chip { display: none; } }
 .bld-stage { flex: 1 1 0; min-height: 220px; container: stage / size; display: grid; place-items: center; }
 .bld-fit { position: relative; width: min(100cqw, calc(100cqh * var(--ratio, 1.7778))); aspect-ratio: var(--ratio, 1.7778); }
 /* On a phone the share button goes under the prompt, and the card is not held to the share image's shape: it grows into the free height, up to 1.25 x its width */
@@ -190,6 +187,37 @@ button.ui-chip:hover { background: var(--surface-2-hover); }
   .bld-stage { flex: 0 1 auto; aspect-ratio: 4 / 5; }
 }
 @container stage (max-width: 639px) { .bld-fit { width: 100cqw; height: 100cqh; aspect-ratio: auto; } }
+/* annotations drawer: beside the card, which narrows (and slides left) as the stage's right padding grows to the drawer's column.
+   It opens with a clip-path wipe and a cornflower scan line travelling with the edge; the content fades in after. Reduced motion: instant. */
+.bld-main { overflow-x: clip; }
+.bld-stage { --drawer-w: clamp(280px, 26vw, 360px); --drawer-gap: 16px; --drawer-ms: 420ms; --drawer-ease: cubic-bezier(0.65, 0, 0.35, 1); transition: padding-right var(--drawer-ms) var(--drawer-ease); }
+.bld-stage[data-notes] { padding-right: calc(var(--drawer-w) + var(--drawer-gap)); }
+.bld-drawer {
+  position: absolute; top: 0; bottom: 0; left: calc(100% + var(--drawer-gap)); width: var(--drawer-w); z-index: 5; box-sizing: border-box; padding: 16px; display: flex; flex-direction: column; gap: 14px;
+  background: var(--surface-1); border: 1px solid var(--border-hairline); border-radius: 16px;
+  clip-path: inset(0 100% 0 0 round 16px); transition: clip-path var(--drawer-ms) var(--drawer-ease);
+}
+.bld-drawer[data-open] { clip-path: inset(0 0 0 0 round 16px); }
+.bld-drawer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--cornflower); box-shadow: -10px 0 24px 4px color-mix(in srgb, var(--cornflower) 55%, transparent); opacity: 0; pointer-events: none; }
+.bld-drawer[data-open]::after { animation: bld-scan var(--drawer-ms) var(--drawer-ease) both; }
+@keyframes bld-scan { from { left: 0; opacity: 1; } 80% { opacity: 1; } to { left: calc(100% - 2px); opacity: 0; } }
+.bld-drawer > * { opacity: 0; transition: opacity 160ms ease-out; }
+.bld-drawer[data-open] > * { opacity: 1; transition: opacity 320ms ease-out calc(var(--drawer-ms) * 0.45); }
+@media (max-width: 760px) { /* no room beside the card: over it, as a sheet */
+  .bld-stage[data-notes] { padding-right: 0; }
+  .bld-drawer { top: 56px; bottom: 8px; left: 8px; right: 8px; width: auto; }
+}
+@media (prefers-reduced-motion: reduce) { .bld-stage, .bld-drawer, .bld-drawer > * { transition: none !important; } .bld-drawer::after { animation: none !important; } }
+.bld-news-link { color: inherit; text-decoration: none; }
+.bld-news-link:hover, .bld-news-link:focus-visible { text-decoration: underline; }
+.bld-note-row { position: relative; flex: none; }
+.bld-note-open { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 8px 0 12px; border: 0; border-radius: 10px; background: var(--platinum); color: inherit; cursor: pointer; text-align: left; }
+.bld-note-open > svg { flex: none; transition: opacity var(--dur-state) var(--ease-state); }
+.bld-note-x { position: absolute; top: 50%; right: 6px; translate: 0 -50%; width: 20px; height: 20px; border: 0; border-radius: 9999px; background: transparent; color: var(--text-tertiary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; opacity: 0; transition: opacity var(--dur-state) var(--ease-state), color var(--dur-state) var(--ease-state); }
+.bld-note-x:hover { color: var(--text-primary); }
+.bld-note-row:is(:hover, :has(:focus-visible)) .bld-note-x { opacity: 1; }
+.bld-note-row:is(:hover, :has(:focus-visible)) .bld-note-open > svg { opacity: 0; }
+@media (hover: none) { .bld-note-x { opacity: 1; } .bld-note-open > svg { display: none; } }
 .bld-share { position: relative; display: flex; justify-content: flex-end; align-items: flex-start; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
 .bld-fit .pl-body { min-height: 0; }
 .bld-fit .pl-card { height: 100%; padding: clamp(10px, 1.6vw, 20px) clamp(12px, 2vw, 24px) clamp(8px, 1.2vw, 16px); gap: clamp(6px, min(1.2vw, 1.4vh), 16px); container: plc / size; }
@@ -270,6 +298,8 @@ button.ui-chip:hover { background: var(--surface-2-hover); }
 .bld-pane-bars { display: flex; align-items: flex-end; gap: 2px; height: 48px; }
 .bld-pane-svg { width: 100%; height: 48px; display: block; }
 .bld-chips { position: relative; display: flex; gap: 8px; justify-content: center; align-items: flex-start; flex-wrap: wrap; }
+/* data | content | look: a hairline between groups */
+.bld-sep { width: 1px; height: 20px; margin: 6px 4px; background: var(--border-hairline); }
 .bld-chip { position: relative; }
 .bld-pop { position: absolute; bottom: 40px; z-index: 20; }
 .bld-pop[data-align="left"] { left: 0; }
@@ -277,6 +307,7 @@ button.ui-chip:hover { background: var(--surface-2-hover); }
 /* On a phone the chips wrap, so a popover anchors to the row instead of its chip and sits centred above it */
 @media (max-width: 760px) {
   .bld-chip { position: static; }
+  .bld-sep { display: none; }
   .bld-chips .bld-pop[data-align] { left: 0; right: 0; bottom: calc(100% + 8px); display: flex; justify-content: center; pointer-events: none; }
   .bld-pop > * { pointer-events: auto; }
 }

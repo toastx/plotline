@@ -35,8 +35,6 @@ type PlotlineChartProps = {
     animateIn?: boolean;
     /** Range segmented control (zooms the loaded data) + download button. Default true. */
     showToolbar?: boolean;
-    /** Extra controls at the start of the toolbar (the builder puts the spec's range control here). */
-    toolbarLead?: ReactNode;
     /** Optional content rendered below the plot inside the chart card (e.g. stat panes). */
     belowPlot?: ReactNode;
     /** Makes the title editable in place (a pencil beside it). */
@@ -66,7 +64,7 @@ const mix = (c: string, pct: number) => `color-mix(in srgb, ${c} ${pct}%, transp
 
 export default function MultiLayerCanvas({
     spec, data, wordmark = false, tag, subtitle: subtitleProp, showTitle = true, onPlotClick, onNoteClick, onTitleChange, onAsideChange, hoverHint, animateIn = false,
-    showToolbar = true, toolbarLead, belowPlot, chartId, showReadouts = true, transparent = false, creditTarget, viewRef, maxWidth = CARD_W,
+    showToolbar = true, belowPlot, chartId, showReadouts = true, transparent = false, creditTarget, viewRef, maxWidth = CARD_W,
 }: PlotlineChartProps) {
     const m = useMemo(() => buildModel(spec, data), [spec, data]);
     const ranges = useMemo(() => visibleRanges(m), [m]);
@@ -362,11 +360,10 @@ export default function MultiLayerCanvas({
                 </div>
                 {showToolbar && (
                     <div className="pl-tools">
-                        {toolbarLead}
                         {ranges.length > 1 && (
                             <div className="pl-seg" role="group" aria-label="Range">
                                 {ranges.map(r => (
-                                    <button key={r} type="button" aria-pressed={r === range && !zoomed} onClick={() => pick(r)}>{r}</button>
+                                    <button key={r} type="button" aria-pressed={!zoomed && rangeFrom(m, r) === from} onClick={() => pick(r)}>{r}</button>
                                 ))}
                             </div>
                         )}

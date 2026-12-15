@@ -162,6 +162,26 @@ market_cap: number | null, };
 export type StatsResponse = { series: Array<SeriesStats>, };
 
 /**
+ * Body of `POST /v1/charts/news`: headlines for these series inside `from..to` (`null` = now).
+ */
+export type NewsRequest = { series: Array<SeriesSpec>, from: string, to: string | null, };
+
+export type NewsItem = { 
+/**
+ * Unix ms.
+ */
+t: number, title: string, source: string, url: string, 
+/**
+ * CoinGecko sends no summary, so this is always empty.
+ */
+desc: string, };
+
+/**
+ * Newest first, at most 20, one per url.
+ */
+export type NewsResponse = { items: Array<NewsItem>, };
+
+/**
  * Body of `POST /v1/charts`. `call` stamps the anchor server-side.
  */
 export type CreateChartRequest = { spec: ChartSpec, call: boolean, };

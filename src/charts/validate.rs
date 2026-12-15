@@ -20,6 +20,24 @@ pub fn is_solana_address(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() && !matches!(b, b'0' | b'O' | b'I' | b'l'))
 }
 
+/// Checks that a chart's series are 1 to 3 solana token addresses or coin ids.
+pub fn validate_series(series: &[SeriesSpec]) -> Result<(), AppError> {
+    let invalid = |msg: &str| Err(AppError::InvalidSpec(msg.into()));
+    if series.is_empty() || series.len() > MAX_SERIES {
+        return invalid("a chart needs 1 to 3 series");
+    }
+    for s in series {
+        let ok = match s {
+            SeriesSpec::Onchain { network, address, .. } => network == "solana" && is_solana_address(address),
+            SeriesSpec::Coin { id, .. } => !id.is_empty(),
+        };
+        if !ok {
+            return invalid("series must be a solana token address or a coin id");
+        }
+    }
+    Ok(())
+}
+
 /// Checks a spec against the contract rules. `now` resolves `range.to = null`.
 ///
 /// Defaults (variant, theme, annotations) are applied by serde when the spec is parsed.
@@ -29,20 +47,9 @@ pub fn validate(spec: &ChartSpec, now: DateTime<Utc>) -> Result<(), AppError> {
     if spec.v != 1 {
         return invalid("unsupported spec version");
     }
-    if spec.series.is_empty() || spec.series.len() > MAX_SERIES {
-        return invalid("a chart needs 1 to 3 series");
-    }
+    validate_series(&spec.series)?;
     if spec.theme.kind.is_some_and(|k| k != ChartKind::Pct) && spec.series.len() != 1 {
         return invalid("candles and area charts need exactly one series");
-    }
-    for s in &spec.series {
-        let ok = match s {
-            SeriesSpec::Onchain { network, address, .. } => network == "solana" && is_solana_address(address),
-            SeriesSpec::Coin { id, .. } => !id.is_empty(),
-        };
-        if !ok {
-            return invalid("series must be a solana token address or a coin id");
-        }
     }
     let texts = std::iter::once(&spec.title)
         .chain(spec.series.iter().map(|s| match s {

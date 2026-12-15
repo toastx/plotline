@@ -419,6 +419,32 @@ pub struct StatsResponse {
     pub series: Vec<SeriesStats>,
 }
 
+/// Body of `POST /v1/charts/news`: headlines for these series inside `from..to` (`null` = now).
+#[derive(Debug, Clone, Deserialize, TS)]
+pub struct NewsRequest {
+    pub series: Vec<SeriesSpec>,
+    pub from: DateTime<Utc>,
+    pub to: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct NewsItem {
+    /// Unix ms.
+    #[ts(type = "number")]
+    pub t: i64,
+    pub title: String,
+    pub source: String,
+    pub url: String,
+    /// CoinGecko sends no summary, so this is always empty.
+    pub desc: String,
+}
+
+/// Newest first, at most 20, one per url.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct NewsResponse {
+    pub items: Vec<NewsItem>,
+}
+
 /// Body of `POST /v1/charts`. `call` stamps the anchor server-side.
 #[derive(Debug, Clone, Deserialize, TS)]
 pub struct CreateChartRequest {
@@ -628,6 +654,9 @@ mod tests {
             decl::<SeriesClass>(&cfg),
             decl::<SeriesStats>(&cfg),
             decl::<StatsResponse>(&cfg),
+            decl::<NewsRequest>(&cfg),
+            decl::<NewsItem>(&cfg),
+            decl::<NewsResponse>(&cfg),
             decl::<CreateChartRequest>(&cfg),
             decl::<CreateChartResponse>(&cfg),
             decl::<ChartListItem>(&cfg),

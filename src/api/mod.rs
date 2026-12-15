@@ -3,6 +3,7 @@
 pub mod coingecko;
 pub mod keywords;
 pub mod llm;
+pub mod news;
 pub mod preview;
 pub mod prices;
 pub mod routes;

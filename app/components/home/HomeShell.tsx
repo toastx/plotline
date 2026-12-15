@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import Builder, { type FlipFrom } from '@/components/builder/Builder';
 import { Badge } from '@/components/ui/core';
 import { useAuth } from '@/lib/auth';
+import DotField, { NEW_CHAT_FIELD } from './DotField';
 import Landing from './Landing';
 import NewChat from './NewChat';
 
@@ -79,7 +80,13 @@ export default function HomeShell({ signIn }: { signIn: SignInReturn }) {
         <>
             {prompt !== null && (
                 <div className={phase === 'returning' ? 'shell-layer' : undefined} data-out={phase === 'returning' || undefined} style={phase === 'returning' ? { top: -sy } : undefined}>
-                    <Builder initialPrompt={prompt} flipFrom={flip} onHome={home} />
+                    {/* Quiet fixed backdrop; the builder page's own fill (--bg-tint) is cleared so it shows through */}
+                    <div aria-hidden="true" style={{ position: 'fixed', inset: 0, background: 'var(--bg-tint)', pointerEvents: 'none' }}>
+                        <div style={{ position: 'absolute', inset: 0, opacity: 0.4 }}><DotField field={NEW_CHAT_FIELD} className="h3-field" still /></div>
+                    </div>
+                    <div style={{ position: 'relative', '--bg-tint': 'transparent' } as CSSProperties}>
+                        <Builder initialPrompt={prompt} flipFrom={flip} onHome={home} />
+                    </div>
                 </div>
             )}
             {phase !== 'builder' && (auth.status === 'in' || signingIn

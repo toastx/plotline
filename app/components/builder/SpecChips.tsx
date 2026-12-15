@@ -17,8 +17,8 @@ import {
 } from '@/lib/spec-edit';
 
 export type Edit = (fn: (s: ChartSpec) => ChartSpec) => void;
-/** `notes` and `rangeTop` open outside the chip row (the annotations drawer, the range control on the chart card). */
-export type OpenKey = 'style' | 'range' | 'rangeTop' | 'anchor' | 'notes' | 'wallet' | 'theme' | 'add' | `swap:${number}` | null;
+/** `notes` opens outside the chip row (the annotations drawer). */
+export type OpenKey = 'style' | 'range' | 'anchor' | 'notes' | 'wallet' | 'theme' | 'add' | `swap:${number}` | null;
 
 const VARIANTS = Object.keys(VARIANT_NAMES) as Variant[];
 const THEME_OPTIONS = (Object.keys(THEME_NAMES) as ThemeMode[]).map(value => ({ value, label: THEME_NAMES[value] }));
@@ -123,8 +123,8 @@ function WalletMenu({ spec, edit }: { spec: ChartSpec; edit: Edit }) {
     );
 }
 
-/** Range popover: presets, Live, and custom dates. Shared by the range chip and the control on the chart card. */
-export function RangeMenu({ spec, edit, onClose }: { spec: ChartSpec; edit: Edit; onClose: () => void }) {
+/** Range popover: presets, Live, and custom dates. */
+function RangeMenu({ spec, edit, onClose }: { spec: ChartSpec; edit: Edit; onClose: () => void }) {
     return (
         <Popover width={popW(340)} title="Range" onClose={onClose} padding={16}>
             <DateRangePicker preset={presetOf(spec.range)} from={spec.range.from.slice(0, 10)} to={spec.range.to?.slice(0, 10) ?? null}
@@ -149,13 +149,13 @@ export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, on
     /** The Stats chip, shown only when given: `on` while the stats strip is open. */
     stats?: { on: boolean; onToggle: () => void };
 }) {
-    const ref = useDismiss<HTMLDivElement>(open !== null && open !== 'notes' && open !== 'rangeTop', () => setOpen(null)); // the drawer and the chart card's range control live outside the chips and close themselves
+    const ref = useDismiss<HTMLDivElement>(open !== null && open !== 'notes', () => setOpen(null)); // the drawer lives outside the chips and closes itself
     const noteFocused = useFocusWithin(NOTE_INPUT);
     const toggle = (k: Exclude<OpenKey, null>) => setOpen(open === k ? null : k);
     const pop = (k: OpenKey, node: ReactNode, align: 'left' | 'right' = 'left') => open === k && (
         <div className="bld-pop" data-align={align}>{node}</div>
     );
-    const wrap = (chip: ReactNode, k: OpenKey, node: ReactNode, align?: 'left' | 'right', className?: string) => <div key={k} className={className ? `bld-chip ${className}` : 'bld-chip'}>{chip}{pop(k, node, align)}</div>;
+    const wrap = (chip: ReactNode, k: OpenKey, node: ReactNode, align?: 'left' | 'right') => <div key={k} className="bld-chip">{chip}{pop(k, node, align)}</div>;
 
     const setSeries = (series: SeriesSpec[]) => edit(s => {
         const next: ChartSpec = {
@@ -194,8 +194,6 @@ export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, on
 
     return (
         <div ref={ref} className="bld-chips">
-            {wrap(<Chip icon={Palette} label={VARIANT_NAMES[spec.variant]} caret active={open === 'style'} onClick={() => toggle('style')} />, 'style', <StyleMenu spec={spec} data={data} edit={edit} onClose={() => setOpen(null)} />)}
-
             {spec.series.map((s, i) => wrap(
                 <Chip logo={<TokenLogo symbol={s.label} src={data?.series[i]?.image} size={24} />} label={s.label} active={open === `swap:${i}`} onClick={() => toggle(`swap:${i}`)}
                     onRemove={spec.series.length > 1 ? () => setSeries(spec.series.filter((_, j) => j !== i)) : undefined} />,
@@ -210,8 +208,8 @@ export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, on
                 </span>
             )}
 
-            {/* Wide screens set the range from the control on the chart card; this chip is its stand-in below 1100px */}
-            {wrap(<Chip icon={Calendar} label={rangeLabel(spec.range, fmtDay)} caret active={open === 'range'} onClick={() => toggle('range')} />, 'range', <RangeMenu spec={spec} edit={edit} onClose={() => setOpen(null)} />, undefined, 'bld-range-chip')}
+            {wrap(<Chip icon={Calendar} label={rangeLabel(spec.range, fmtDay)} caret active={open === 'range'} onClick={() => toggle('range')} />, 'range', <RangeMenu spec={spec} edit={edit} onClose={() => setOpen(null)} />)}
+            <i className="bld-sep" aria-hidden />
 
             <Chip icon={MessageSquare} label={spec.annotations.length ? String(spec.annotations.length) : '+'} active={open === 'notes'} onClick={() => toggle('notes')} title="Annotations" />
 
@@ -230,7 +228,9 @@ export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, on
             ))}
 
             {wrap(<Chip icon={Wallet} label={spec.wallet ? short(spec.wallet.address) : '+'} active={!!spec.wallet || open === 'wallet'} onClick={() => toggle('wallet')} onRemove={spec.wallet ? () => edit(s => without(s, 'wallet')) : undefined} />, 'wallet', <WalletMenu spec={spec} edit={edit} />, 'right')}
+            <i className="bld-sep" aria-hidden />
 
+            {wrap(<Chip icon={Palette} label={VARIANT_NAMES[spec.variant]} caret active={open === 'style'} onClick={() => toggle('style')} />, 'style', <StyleMenu spec={spec} data={data} edit={edit} onClose={() => setOpen(null)} />, 'right')}
             {wrap(<Chip dot={themeDot(spec.theme.mode)} label={THEME_NAMES[spec.theme.mode]} caret active={open === 'theme'} onClick={() => toggle('theme')} />, 'theme', (
                 <Popover width={popW(320)} title="Theme" onClose={() => setOpen(null)} padding={16}>
                     <SegmentedControl fullWidth value={spec.theme.mode} options={THEME_OPTIONS} onChange={mode => edit(s => ({ ...s, theme: { ...s.theme, mode } }))} />

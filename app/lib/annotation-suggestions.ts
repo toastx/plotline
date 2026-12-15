@@ -1,9 +1,12 @@
 // Annotation suggestions computed from a chart's own prices: the period high and low, the biggest day, the deepest fall.
-// ponytail: insights only; news headlines need a backend source (CoinGecko news) and arrive as `type: 'news'` items.
+// News headlines come from the API (`POST /v1/charts/news`) and are mapped by `newsFrom`.
 import type { ChartData } from '@plotline/types';
+import type { NewsResponse } from '@plotline/types';
 import { fmtDay, fmtPct, fmtPrice } from './charts/model.ts';
 
-export type Suggestion = { type: 'insight' | 'news'; t: number; /** Annotation text, short form and the longer description. */ title: string; short: string; desc: string };
+/** `t` is in seconds; `title`, `short` and `desc` are the annotation text, its short form and the longer description. */
+type Base = { t: number; title: string; short: string; desc: string };
+export type Suggestion = ({ type: 'insight' } & Base) | ({ type: 'news'; source: string; url: string } & Base);
 
 const DAY = 86400;
 const MIN_MOVE = 5; // percent; smaller day moves are noise
@@ -39,3 +42,7 @@ export function insightsFrom(data: ChartData): Suggestion[] {
     }
     return out.sort((a, b) => a.t - b.t).slice(0, MAX_ITEMS);
 }
+
+/** Headlines as suggestions, oldest first. Only http(s) links are kept: the URL is opened from the page. */
+export const newsFrom = (items: NewsResponse['items']): Suggestion[] =>
+    items.filter(n => /^https?:\/\//.test(n.url)).map((n): Suggestion => ({ type: 'news', t: n.t / 1000, title: n.title, short: n.source, desc: n.desc, source: n.source, url: n.url })).sort((a, b) => a.t - b.t);
