@@ -281,7 +281,7 @@ pub async fn preview(
             return Err(AppError::InvalidSpec("send either \"prompt\" or \"spec\"".into()));
         }
     };
-    let data = builder::build(&state.cg, state.db.as_ref(), &spec, now, None).await?;
+    let data = builder::build(&state.cg, state.db.as_ref(), &spec, now, &[]).await?;
     Ok(Json(PreviewResponse { spec, data, warnings }))
 }
 
@@ -435,14 +435,14 @@ mod tests {
         let (state, hits) = state_counting_ohlcv().await;
         let (spec, warnings) = spec_from_prompt(&state, "$BONK last 90 days", now).await.expect("spec");
         assert!(matches!(spec.series[0], SeriesSpec::Onchain { .. }) && warnings.is_empty());
-        crate::charts::builder::build(&state.cg, None, &spec, now, None)
+        crate::charts::builder::build(&state.cg, None, &spec, now, &[])
             .await
             .expect("build");
         let with_probe = hits.load(Ordering::SeqCst);
 
         // ... sends exactly the requests that building the same spec alone sends
         let (other, alone_hits) = state_counting_ohlcv().await;
-        crate::charts::builder::build(&other.cg, None, &spec, now, None)
+        crate::charts::builder::build(&other.cg, None, &spec, now, &[])
             .await
             .expect("build");
         let alone = alone_hits.load(Ordering::SeqCst);

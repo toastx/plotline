@@ -100,15 +100,14 @@ pub async fn create(
         return Err(quota_error());
     }
 
-    let anchor_price = match spec.anchor {
-        Some(_) => builder::build(&state.cg, state.db.as_ref(), &spec, now, None)
-            .await?
-            .anchor
-            .map(|a| a.price),
+    let anchor = match spec.anchor {
+        Some(_) => builder::build(&state.cg, state.db.as_ref(), &spec, now, &[]).await?.anchor,
         None => None,
     };
+    let anchor_price = anchor.as_ref().map(|a| a.price);
     let id = nanoid::nanoid!(8);
-    if !db::insert_chart(pool, &id, &user, anchor_price, &spec, limit).await? {
+    let prices = anchor.as_ref().map(|a| a.prices.as_slice());
+    if !db::insert_chart(pool, &id, &user, anchor_price, prices, &spec, limit).await? {
         return Err(quota_error());
     }
     tracing::info!(chart_id = %id, call = req.call, "chart created");
@@ -262,12 +261,12 @@ pub async fn internal_chart_data(
         .try_get_with(id.clone(), async {
             let now = Utc::now();
             let (spec, frozen) = if let Some(spec) = builtin_spec(&id, now) {
-                (spec, None)
+                (spec, vec![])
             } else {
                 let row = db::get_chart(state.pool()?, &id).await?.ok_or(AppError::NotFound)?;
-                (row.spec, row.anchor_price)
+                (row.spec, row.anchor_prices)
             };
-            builder::build(&state.cg, state.db.as_ref(), &spec, now, frozen)
+            builder::build(&state.cg, state.db.as_ref(), &spec, now, &frozen)
                 .await
                 .map(Arc::new)
         })

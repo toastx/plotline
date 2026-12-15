@@ -2,7 +2,7 @@
 // The product chart (embed, share page, builder): the Plotline look on one canvas with wheel zoom, drag pan and a crosshair.
 // Geometry comes from lib/charts/plotline.ts, recomputed per frame for the visible window (series rebased at its left edge).
 import Image from 'next/image';
-import { AlignLeft, ChartSpline, Download, Pencil, Sparkles, Wallet } from 'lucide-react';
+import { ChartSpline, Download, Pencil, Sparkles, Wallet } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { ChartData, ChartSpec, View } from '@plotline/types';
 import { assertNever, buildModel, fmtDay, fmtPct, fmtPrice, fmtSignedUsd, partsText, timeTicks } from '@/lib/charts/model';
@@ -12,7 +12,7 @@ import {
 } from '@/lib/charts/plotline';
 import CoingeckoCredit from '@/components/charts/CoingeckoCredit';
 import { CARD_W, RATIO } from '@/lib/charts/layout';
-import { MAX_ASIDE, MAX_TEXT, iso } from '@/lib/spec-edit';
+import { MAX_TEXT, iso } from '@/lib/spec-edit';
 import '@/components/charts/plotline.css';
 import { kit } from './canvasKit';
 import { fitY, useCanvasView, type Frame } from './useCanvasView';
@@ -39,8 +39,6 @@ type PlotlineChartProps = {
     belowPlot?: ReactNode;
     /** Makes the title editable in place (a pencil beside it). */
     onTitleChange?: (title: string) => void;
-    /** Makes the note line under the title editable ("Add a note, thesis or context"). */
-    onAsideChange?: (aside: string) => void;
     /** A click on an annotation pill reports the note it shows. */
     onNoteClick?: (note: Note) => void;
     /** Chart id: enables the download button (the PNG card from /api/render). */
@@ -54,6 +52,8 @@ type PlotlineChartProps = {
     viewRef?: { current: (() => View | undefined) | null };
     /** Width cap of the card (default `CARD_W`; `'none'` lets the parent size it). */
     maxWidth?: number | string;
+    /** The emphasised series (`null` = none, the % view): fires with the initial value and on every select/deselect. */
+    onFocusChange?: (focus: number | null) => void;
 };
 
 /** An annotation as the chart knows it: its text and the candle time it sits on. */
@@ -63,8 +63,8 @@ const Y_EASE = 14;
 const mix = (c: string, pct: number) => `color-mix(in srgb, ${c} ${pct}%, transparent)`;
 
 export default function MultiLayerCanvas({
-    spec, data, wordmark = false, tag, subtitle: subtitleProp, showTitle = true, onPlotClick, onNoteClick, onTitleChange, onAsideChange, hoverHint, animateIn = false,
-    showToolbar = true, belowPlot, chartId, showReadouts = true, transparent = false, creditTarget, viewRef, maxWidth = CARD_W,
+    spec, data, wordmark = false, tag, subtitle: subtitleProp, showTitle = true, onPlotClick, onNoteClick, onTitleChange, hoverHint, animateIn = false,
+    showToolbar = true, belowPlot, chartId, showReadouts = true, transparent = false, creditTarget, viewRef, maxWidth = CARD_W, onFocusChange,
 }: PlotlineChartProps) {
     const m = useMemo(() => buildModel(spec, data), [spec, data]);
     const ranges = useMemo(() => visibleRanges(m), [m]);
@@ -75,8 +75,9 @@ export default function MultiLayerCanvas({
     const from = range === 'VIEW' && viewFrom !== undefined ? Math.max(m.t0, viewFrom) : rangeFrom(m, range), to = m.t1;
     const lines = useMemo(() => windowLines(m, from), [m, from]);   // % values are fixed per range tab; zoom and pan never rebase them
     const u0 = (from - m.t0) / m.dt;
-    const [focus, setFocus] = useState(spec.view?.focus ?? 0);
-    const activeIdx = focus < lines.length ? focus : 0;
+    const [focus, setFocus] = useState<number | null>(spec.view?.focus ?? null);   // a comparison opens on none: % axis, no emphasis
+    const sel = lines.length < 2 ? 0 : focus !== null && focus < lines.length ? focus : null;   // the emphasised series, null = none
+    const activeIdx = sel ?? 0;   // what the single-series geometry (area, stems, peak) hangs on
     const activeLine = lines[activeIdx] ?? lines[0];
     const drawOrder = useMemo(() => [...lines.keys()].filter(i => i !== activeIdx).reverse().concat(activeIdx), [lines, activeIdx]);
     const variant = spec.variant ?? 'report';
@@ -113,10 +114,11 @@ export default function MultiLayerCanvas({
             const { a, b } = visible(), eps = m.dt / 2, view: View = {};
             if (a > m.t0 + eps) view.from = iso(a * 1000);
             if (b < m.t1 - eps) view.to = iso(b * 1000);   // a window ending at the live edge keeps following it
-            if (activeIdx > 0) view.focus = activeIdx;
+            if (lines.length > 1 && sel !== null) view.focus = sel;
             return Object.keys(view).length ? view : undefined;
         };
     });
+    useEffect(() => onFocusChange?.(sel), [sel, onFocusChange]);
     useEffect(() => {
         born.current = animateIn ? performance.now() : -Infinity;
         kick();
@@ -164,8 +166,8 @@ export default function MultiLayerCanvas({
         const level = anchorLevel(m, lines);
         // A date about every 70px of the visible window (not geometry's coarser ~90px ones)
         const xTicks = timeTicks(a, b, Math.max(2, Math.floor((g.r - g.l) / 70))).map(k => ({ left: g.x(k.t), label: k.label })).filter(k => k.left > g.l + 20 && k.left < g.r - 20);
-        const yTicks = m.kind === 'pct' ? g.yTicks : priceTicks(g, lines[activeIdx].c[0], H);   // % for pct, else round prices of the focused series
-        const colors = lines.map(l => col(l.color)), main = colors[activeIdx];
+        const yTicks = m.kind === 'pct' || sel === null ? g.yTicks : priceTicks(g, lines[activeIdx].c[0], H);   // % for pct or none selected, else round prices of the focused series
+        const colors = lines.map(l => col(l.color)), main = sel === null ? ink : colors[sel];
         const w = variant === 'report' ? 2.75 : variant === 'heat' ? 2.25 : 2.5;
         const heat = variant === 'heat';
 
@@ -187,7 +189,9 @@ export default function MultiLayerCanvas({
         ctx.save();
         ctx.beginPath(); ctx.rect(g.l, manual ? g.top : 0, g.r - g.l, manual ? g.bottom - g.top : H); ctx.clip();
         const shade = ctx.createLinearGradient(0, g.top, 0, g.bottom);
-        if (variant === 'hairline') {
+        if (sel === null && !isSeriesVariant(variant)) {
+            // none selected: no fill under any one line
+        } else if (variant === 'hairline') {
             shade.addColorStop(0, mix(main, 70)); shade.addColorStop(1, mix(main, 4));
             g.stems.forEach(s => seg(s.x, s.y, s.x, g.bottom, h ? main : shade, [], h ? (s.t >= h.t ? 0.38 : 0.14) : 1, 1.5));
         } else if (heat) {
@@ -197,7 +201,7 @@ export default function MultiLayerCanvas({
             ctx.fillStyle = shade; ctx.fill(new Path2D(paths[activeIdx].area));
         } else if (isSeriesVariant(variant)) {
             drawOrder.forEach(i => {
-                const f = seriesFill(variant, i === activeIdx, colors[i], ink);
+                const f = seriesFill(variant, i === sel, colors[i], ink);
                 if (!f) return;
                 if (f.kind === 'fade') {
                     const fade = ctx.createLinearGradient(0, g.top, 0, g.bottom);
@@ -217,17 +221,17 @@ export default function MultiLayerCanvas({
         const heatStroke = ctx.createLinearGradient(0, g.top, 0, g.bottom);
         heatStroke.addColorStop(0, pos); heatStroke.addColorStop(off, pos); heatStroke.addColorStop(off, hl); heatStroke.addColorStop(1, neg);
         drawOrder.forEach(i => {   // back to front so the focused series sits on top
-            const on = i === activeIdx;
+            const on = i === sel, lit = on || sel === null;
             const s = isSeriesVariant(variant)
                 ? { ...seriesStroke(variant, on, colors[i], ink, dim), alpha: 1 }
-                : { color: heat && on ? heatStroke : colors[i], width: on ? w : 1.5, alpha: on ? 1 : 0.62, dash: lines[i].line === 'dotted' ? [1.5, 5] : [] };
+                : { color: heat && on ? heatStroke : colors[i], width: lit ? w : 1.5, alpha: lit ? 1 : 0.62, dash: lines[i].line === 'dotted' ? [1.5, 5] : [] };
             ctx.setLineDash(s.dash);
             ctx.strokeStyle = s.color; ctx.lineWidth = s.width; ctx.globalAlpha = s.alpha;
             ctx.stroke(new Path2D(paths[i].d));
         });
         ctx.setLineDash([]); ctx.globalAlpha = 1;
         notes.forEach(n => dot(n.ex, n.ey, 4, colors[0], bg, 1.5));
-        if (variant === 'report') {
+        if (variant === 'report' && sel !== null) {
             const flip = g.peak.x - g.l < 72;
             dot(g.peak.x, g.peak.y, 4, main, bg, 1.5);
             text(lines.length > 1 ? g.peak.pctLabel : g.peak.rawPrice, g.peak.x + (flip ? 8 : -8), Math.max(g.top + 10, g.peak.y - 10), `500 11px ${mono}`, main, flip ? 'left' : 'right');
@@ -235,9 +239,9 @@ export default function MultiLayerCanvas({
         if (h) {
             seg(h.hx, g.top, h.hx, g.bottom, main, [], 1, 1.5);
             ctx.globalAlpha = 0.75;
-            h.ys.filter(p => !p.focus).forEach(p => dot(h.hx, p.y, 3.5, col(p.color)));
+            h.ys.filter(p => sel === null || !p.focus).forEach(p => dot(h.hx, p.y, 3.5, col(p.color)));
             ctx.globalAlpha = 1;
-            dot(h.hx, h.hy1, 5.5, bg, main, 2);
+            if (sel !== null) dot(h.hx, h.hy1, 5.5, bg, main, 2);
         }
         o.trades.forEach(tr => {
             const p = new Path2D(tr.d);
@@ -372,31 +376,22 @@ export default function MultiLayerCanvas({
                 )}
             </div>
 
-            {(onAsideChange || spec.aside) && (
-                <div className="pl-note">
-                    <AlignLeft size={16} />
-                    {onAsideChange
-                        ? <input id="pl-note-input" aria-label="Note" placeholder="Add a note, thesis or context" maxLength={MAX_ASIDE} value={spec.aside ?? ''} onChange={e => onAsideChange(e.target.value)} />
-                        : <p>{spec.aside}</p>}
-                </div>
-            )}
-
             {showReadouts && <div className={`pl-readouts${animateIn ? ' pl-settle' : ''}`}>
                 {lines.map((l, i) => {
                     const body = (
                         <>
-                            <span className="pl-sym"><span className="pl-dot" data-on={i === activeIdx || undefined} style={{ '--c': l.color } as CSSProperties} />{l.image && <Image src={l.image} alt="" width={16} height={16} unoptimized />}{l.label}</span>
+                            <span className="pl-sym"><span className="pl-dot" data-on={i === sel || undefined} style={{ '--c': l.color } as CSSProperties} />{l.image && <Image src={l.image} alt="" width={16} height={16} unoptimized />}{l.label}</span>
                             <span className="pl-figures">
-                                <span className="pl-price">
+                                {sel !== null && <span className="pl-price">
                                     <span className="pl-price-dim">{l.price.muted}</span>{l.price.strong}<span className="pl-price-dim">{l.price.tail}</span>
-                                </span>
+                                </span>}
                                 <span className="pl-change" style={{ color: l.change >= 0 ? 'var(--positive)' : 'var(--negative)' }}>{fmtPct(l.change)}</span>
                             </span>
                         </>
                     );
                     return lines.length > 1 ? (
-                        <button key={l.label} type="button" className="pl-readout pl-readout-btn" aria-pressed={i === activeIdx}
-                            data-dim={i !== activeIdx || undefined} onClick={() => setFocus(i)}>
+                        <button key={l.label} type="button" className="pl-readout pl-readout-btn" aria-pressed={i === sel}
+                            data-dim={(sel !== null && i !== sel) || undefined} onClick={() => setFocus(sel === i ? null : i)}>
                             {body}
                         </button>
                     ) : (

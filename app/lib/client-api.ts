@@ -1,6 +1,6 @@
 // Browser client for the Rust API: preview and token search work signed out (per-IP limit); /v1/charts and /v1/me need a session.
 import type {
-    ApiError, ChartListResponse, CreateChartRequest, CreateChartResponse, MeResponse, NewsRequest, NewsResponse, PreviewRequest, PreviewResponse, PricesResponse, SeriesSpec, StatsRequest, StatsResponse, TokenResult, TokenSearchResponse,
+    ApiError, ChartListResponse, CreateChartRequest, CreateChartResponse, MeResponse, NewsRequest, NewsResponse, PreviewRequest, PreviewResponse, PricesResponse, StatsRequest, StatsResponse, TokenResult, TokenSearchResponse,
 } from '@plotline/types';
 import { DEV_AUTH, supabase } from './auth.ts';
 

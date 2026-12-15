@@ -288,7 +288,10 @@ pub struct SeriesData {
 pub struct AnchorData {
     #[ts(type = "number")]
     pub t: i64,
+    /// The first series' price; `prices[0]`.
     pub price: f64,
+    /// Each series' price at the anchor, in `spec.series` order; null without a candle there.
+    pub prices: Vec<Option<f64>>,
     pub kind: AnchorKind,
 }
 
@@ -342,6 +345,8 @@ pub struct Stats {
     pub last: f64,
     pub change_pct: f64,
     pub since_anchor_pct: Option<f64>,
+    /// Per series in `spec.series` order: last vs that series' anchor price; all null without an anchor.
+    pub since_anchor_pcts: Vec<Option<f64>>,
     pub volume_24h: f64,
 }
 

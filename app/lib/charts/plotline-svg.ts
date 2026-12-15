@@ -7,6 +7,7 @@ import {
 } from './model';
 import { COINGECKO_LOGO, COINGECKO_LOGO_RATIO, logoVariant } from './coingecko-logo';
 import { CARD, flow, frame, heightFor } from './layout';
+import { plainMarkdown } from '../markdown';
 import { baseline, textWidth, wrapText } from './text-width';
 import {
     HEAT_FILL, anchorLevel, anchorPill, candleGeometry, eventPills, geometry, heatSplit, isSeriesVariant, lineRefs, maxPoints, overlays, priceTicks, resolveSeriesStyles, seriesFill, seriesPaths, seriesStroke, thinLine, windowLines,
@@ -79,7 +80,9 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
         color: staticColor(styles[i]?.color ?? l.color, th.accentInk),
         line: (styles[i]?.line ?? l.line) as LineStyle,
     }));
-    const focus = Math.max(0, Math.min(spec.view?.focus ?? 0, lines.length - 1));
+    const picked = spec.view?.focus ?? null;   // as on the canvas: a comparison with no focus has none selected (% axis, no emphasis)
+    const sel = lines.length < 2 ? 0 : picked !== null && picked < lines.length ? picked : null;
+    const focus = sel ?? 0;   // what the single-series geometry (area, stems, peak) hangs on
     const drawOrder = [...lines.keys()].filter(i => i !== focus).reverse().concat(focus);   // back to front: the focused series on top
 
     const E: El[] = [];
@@ -122,7 +125,7 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
     } : undefined;
     const mono = (s: string) => s.length * 7.2;   // Geist Mono at 12px
     const pill = wal ? { w: 2 + 24 + 14 + 8 + mono(wal.addr) + 8 + mono(wal.real) + 8 + mono('·') + 8 + mono(wal.unreal), h: 30 } : undefined;
-    const noteLines = spec.aside ? wrapText(spec.aside, iw - 26, s => textWidth(s, 14)) : [];
+    const noteLines = spec.aside ? wrapText(plainMarkdown(spec.aside), iw - 26, s => textWidth(s, 14)) : [];
     const noteH = Math.max(20, noteLines.length * 20);
     const noteY = top0 + CARD.titleH + CARD.gap, readY = noteY + (noteLines.length ? noteH + CARD.gap : 0);
     const rows = flow(items, pill, iw);
@@ -146,10 +149,10 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
 
         // Readouts: marker and label over the price and its change; with several series the focused one is lit and the rest dimmed
         lines.forEach((l, i) => {
-            const b = rows.items[i], bx = x0 + b.x, by = readY + b.y, on = i === focus, many = lines.length > 1;
+            const b = rows.items[i], bx = x0 + b.x, by = readY + b.y, on = i === sel, many = lines.length > 1;
             if (many && on) add('rect', { x: bx - 12, y: by - 8, width: b.w + 24, height: b.h + 16, rx: 12, fill: th.surface2 });
             if (variant === 'layers' && i) add('line', { x1: bx - 24, x2: bx - 24, y1: by, y2: by + b.h, stroke: th.border });
-            group({ opacity: many && !on ? 0.56 : undefined }, () => {
+            group({ opacity: many && sel !== null && !on ? 0.56 : undefined }, () => {
                 const cy = by + 8;
                 switch (variant) {
                     case 'layers': add('rect', { x: bx, y: cy - 3.5, width: 7, height: 7, rx: 2, fill: l.color }); break;
@@ -200,13 +203,13 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
         const g = geometry(vis, from, to, pw / k, lh, lineRefs(m, lines), focus);
         const heat = variant === 'heat' ? heatSplit(m, lines, g, focus) : undefined;   // green above the reference, red below, as on the canvas
         const paths = seriesPaths(vis, g, variant, heat?.thr);
-        const fills = lines.map((l, i) => isSeriesVariant(variant) ? seriesFill(variant, i === focus, l.color, th.text) : undefined);
+        const fills = lines.map((l, i) => isSeriesVariant(variant) ? seriesFill(variant, i === sel, l.color, th.text) : undefined);
         const o = overlays({ ...m, anchor: m.anchor && inView(m.anchor.t) ? m.anchor : undefined, trades: m.trades.filter(t => inView(t.t)) }, lines, g);
         const textW = (s: string) => textWidth(s, 12, 500), ap = o.anchor && anchorPill(o.anchor, textW);
         const notes = eventPills(m, lines[0], g, ap, inView, textW);
         const level = anchorLevel(m, lines);
         const ly = level && g.y(level.v);
-        const yTicks = m.kind === 'pct' ? g.yTicks : priceTicks(g, lines[focus].c[0], lh);
+        const yTicks = m.kind === 'pct' || sel === null ? g.yTicks : priceTicks(g, lines[focus].c[0], lh);
         // A date about every 70px of the window, as on the canvas
         const xTicks = timeTicks(from, to, Math.max(2, Math.floor((g.r - g.l) / 70))).map(t => ({ left: g.x(t.t), label: t.label })).filter(t => t.left > g.l + 20 && t.left < g.r - 20);
         const main = lines[focus].color;
@@ -249,7 +252,9 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
 
         group({ clipPath: `url(#${clipId})` }, () => {
             // Stems (hairline) or area fill (heat / report / the per-series variants)
-            if (variant === 'hairline') {
+            if (sel === null && !isSeriesVariant(variant)) {
+                // none selected: no fill under any one line
+            } else if (variant === 'hairline') {
                 g.stems.forEach(s => add('line', { x1: s.x, x2: s.x, y1: s.y, y2: g.bottom, stroke: `url(#${stemId})`, strokeWidth: 1.5 }));
             } else if (isSeriesVariant(variant)) {
                 drawOrder.forEach(i => { if (fills[i]) add('path', { d: paths[i].area, fill: `url(#${uid}-fill${i})` }); });
@@ -267,10 +272,10 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
 
             // Series paths (back to front so the focused series sits on top)
             drawOrder.forEach(i => {
-                const on = i === focus;
+                const on = i === sel, lit = on || sel === null;
                 const s = isSeriesVariant(variant)
                     ? { ...seriesStroke(variant, on, lines[i].color, th.text, th.tertiary), opacity: 1 }
-                    : { color: lines[i].color, width: on ? variant === 'report' ? 2.75 : variant === 'heat' ? 2.25 : 2.5 : 1.5, opacity: on ? 1 : 0.62, dash: lines[i].line === 'dotted' ? [1.5, 5] : [] };
+                    : { color: lines[i].color, width: lit ? variant === 'report' ? 2.75 : variant === 'heat' ? 2.25 : 2.5 : 1.5, opacity: lit ? 1 : 0.62, dash: lines[i].line === 'dotted' ? [1.5, 5] : [] };
                 add('path', {
                     d: paths[i].d, fill: 'none', stroke: heat && on ? `url(#${heatLineId})` : s.color, strokeWidth: s.width, strokeOpacity: s.opacity,
                     strokeDasharray: s.dash.join(' ') || undefined, strokeLinecap: 'round', strokeLinejoin: 'round',
@@ -280,7 +285,7 @@ export function renderPlotlineSvg(spec: ChartSpec, data: ChartData, size: Size):
             notes.forEach(n => add('circle', { cx: n.ex, cy: n.ey, r: 4, fill: lines[0].color, stroke: th.bg, strokeWidth: 1.5 }));
 
             // Peak callout for report
-            if (variant === 'report') {
+            if (variant === 'report' && sel !== null) {
                 const peakFlip = g.peak.x - g.l < 72;
                 add('circle', { cx: g.peak.x, cy: g.peak.y, r: 4, fill: main, stroke: th.bg, strokeWidth: 1.5 });
                 txt(peakFlip ? g.peak.x + 8 : g.peak.x - 8, Math.max(g.top + 10, g.peak.y - 10),

@@ -191,7 +191,7 @@ button.ui-chip:hover { background: var(--surface-2-hover); }
    It opens with a clip-path wipe and a cornflower scan line travelling with the edge; the content fades in after. Reduced motion: instant. */
 .bld-main { overflow-x: clip; }
 .bld-stage { --drawer-w: clamp(280px, 26vw, 360px); --drawer-gap: 16px; --drawer-ms: 420ms; --drawer-ease: cubic-bezier(0.65, 0, 0.35, 1); transition: padding-right var(--drawer-ms) var(--drawer-ease); }
-.bld-stage[data-notes] { padding-right: calc(var(--drawer-w) + var(--drawer-gap)); }
+.bld-stage[data-notes], .bld-stage[data-thesis] { padding-right: calc(var(--drawer-w) + var(--drawer-gap)); }
 .bld-drawer {
   position: absolute; top: 0; bottom: 0; left: calc(100% + var(--drawer-gap)); width: var(--drawer-w); z-index: 5; box-sizing: border-box; padding: 16px; display: flex; flex-direction: column; gap: 14px;
   background: var(--surface-1); border: 1px solid var(--border-hairline); border-radius: 16px;
@@ -204,10 +204,30 @@ button.ui-chip:hover { background: var(--surface-2-hover); }
 .bld-drawer > * { opacity: 0; transition: opacity 160ms ease-out; }
 .bld-drawer[data-open] > * { opacity: 1; transition: opacity 320ms ease-out calc(var(--drawer-ms) * 0.45); }
 @media (max-width: 760px) { /* no room beside the card: over it, as a sheet */
-  .bld-stage[data-notes] { padding-right: 0; }
+  .bld-stage[data-notes], .bld-stage[data-thesis] { padding-right: 0; }
   .bld-drawer { top: 56px; bottom: 8px; left: 8px; right: 8px; width: auto; }
 }
 @media (prefers-reduced-motion: reduce) { .bld-stage, .bld-drawer, .bld-drawer > * { transition: none !important; } .bld-drawer::after { animation: none !important; } }
+/* thesis panel: the drawer's column, at the top of it and under it (the drawer slides over it). On a phone it is a sheet that shows only while editing. */
+.bld-thesis { position: absolute; top: 0; left: calc(100% + var(--drawer-gap)); width: var(--drawer-w); max-height: 100%; z-index: 4; box-sizing: border-box; padding: 16px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; background: var(--surface-1); border: 1px solid var(--border-hairline); border-radius: 16px; }
+.bld-thesis header { display: flex; align-items: center; justify-content: space-between; }
+.bld-thesis h3 { margin: 0; font: 500 13px/20px var(--font-sans); color: var(--text-tertiary); }
+.bld-thesis button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.bld-thesis button:hover { background: var(--platinum); }
+.bld-thesis-tools { display: flex; gap: 2px; }
+.bld-thesis textarea { box-sizing: border-box; width: 100%; min-height: 140px; resize: vertical; padding: 8px 10px; border: 1px solid var(--border-hairline); border-radius: 10px; background: transparent; color: inherit; font: 400 14px/20px var(--font-sans); }
+.bld-thesis-view { cursor: text; }
+.bld-thesis-view > span { font: 400 14px/20px var(--font-sans); color: var(--text-tertiary); }
+@media (max-width: 760px) {
+  .bld-thesis { top: 56px; bottom: auto; left: 8px; right: 8px; width: auto; z-index: 6; opacity: 0; pointer-events: none; }
+  .bld-thesis:focus-within { opacity: 1; pointer-events: auto; }
+}
+/* the Markdown subset the thesis allows (lib/markdown.tsx), in the surrounding text colour */
+.pl-md { font: 400 14px/20px var(--font-sans); overflow-wrap: anywhere; }
+.pl-md p, .pl-md ul { margin: 0; }
+.pl-md * + p, .pl-md * + ul { margin-top: 8px; }
+.pl-md ul { padding-left: 18px; }
+.pl-md a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .bld-news-link { color: inherit; text-decoration: none; }
 .bld-news-link:hover, .bld-news-link:focus-visible { text-decoration: underline; }
 .bld-note-row { position: relative; flex: none; }
@@ -231,7 +251,7 @@ button.ui-chip:hover { background: var(--surface-2-hover); }
   .bld-fit .pl-row { flex-wrap: wrap; gap: 6px 16px; min-height: 0; }
 }
 @container plc (max-width: 520px) {
-  .bld-fit .pl-subtitle, .bld-fit .pl-note { display: none; }
+  .bld-fit .pl-subtitle { display: none; }
   .bld-fit .pl-readouts { gap: 6px 14px; }
   .bld-fit .pl-readout { gap: 2px; }
   .bld-fit .pl-sym { gap: 6px; font-size: 11px; line-height: 14px; }
@@ -242,7 +262,7 @@ button.ui-chip:hover { background: var(--surface-2-hover); }
   .bld-skel-join, .bld-skel-count { display: none; }
   .bld-skel-steps { height: auto !important; min-height: 28px; gap: 4px 10px !important; font-size: 11px !important; }
 }
-@container plc (max-height: 380px) { .bld-fit .pl-note, .bld-fit .pl-subtitle { display: none; } }
+@container plc (max-height: 380px) { .bld-fit .pl-subtitle { display: none; } }
 @container plc (max-height: 280px) {
   .bld-fit .pl-tools, .bld-fit .pl-price { display: none; }
   .bld-fit .pl-readout-btn { padding: 2px 6px; margin: -2px -6px; }

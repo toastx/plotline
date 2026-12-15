@@ -100,12 +100,13 @@ pub async fn insert_chart(
     id: &str,
     owner: &str,
     anchor_price: Option<f64>,
+    anchor_prices: Option<&[Option<f64>]>,
     spec: &ChartSpec,
     daily_limit: Option<u32>,
 ) -> Result<bool, AppError> {
     let sql = format!(
-        "insert into charts (id, anchor_price, owner, source, spec) \
-         select $1::text, $2::float8, $3::uuid, 'web', $4::jsonb \
+        "insert into charts (id, anchor_price, owner, source, spec, anchor_prices) \
+         select $1::text, $2::float8, $3::uuid, 'web', $4::jsonb, $6::float8[] \
          where $5::bigint is null or (select count(*) from charts \
              where owner = $3::uuid and created_at >= {DAY_START}) < $5::bigint"
     );
@@ -115,6 +116,7 @@ pub async fn insert_chart(
         .bind(owner)
         .bind(Json(spec))
         .bind(daily_limit.map(i64::from))
+        .bind(anchor_prices)
         .execute(pool)
         .await?;
     Ok(done.rows_affected() == 1)
@@ -124,6 +126,8 @@ pub async fn insert_chart(
 pub struct ChartRow {
     pub spec: ChartSpec,
     pub anchor_price: Option<f64>,
+    /// Per series; charts stored before `anchor_prices` get just `[anchor_price]`.
+    pub anchor_prices: Vec<Option<f64>>,
     pub owner_plan: Plan,
     pub owner_wallet: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -131,20 +135,28 @@ pub struct ChartRow {
 
 pub async fn get_chart(pool: &PgPool, id: &str) -> Result<Option<ChartRow>, AppError> {
     let sql = format!(
-        "select c.spec, c.anchor_price::float8, coalesce({EFFECTIVE_PLAN}, 'free'), \
+        "select c.spec, c.anchor_price::float8, c.anchor_prices, coalesce({EFFECTIVE_PLAN}, 'free'), \
          (select i.identity_data->'custom_claims'->>'address' from auth.identities i \
           where i.user_id = c.owner and i.provider = 'web3' limit 1), c.created_at \
          from charts c left join profiles p on p.id = c.owner where c.id = $1"
     );
     let row =
-        sqlx::query_as::<_, (Json<ChartSpec>, Option<f64>, String, Option<String>, DateTime<Utc>)>(AssertSqlSafe(sql))
-            .bind(id)
-            .fetch_optional(pool)
-            .await?;
+        sqlx::query_as::<_, (
+            Json<ChartSpec>,
+            Option<f64>,
+            Option<Vec<Option<f64>>>,
+            String,
+            Option<String>,
+            DateTime<Utc>,
+        )>(AssertSqlSafe(sql))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
     Ok(
-        row.map(|(spec, anchor_price, plan, owner_wallet, created_at)| ChartRow {
+        row.map(|(spec, anchor_price, anchor_prices, plan, owner_wallet, created_at)| ChartRow {
             spec: spec.0,
             anchor_price,
+            anchor_prices: anchor_prices.unwrap_or_else(|| vec![anchor_price]),
             owner_plan: plan_of(&plan),
             owner_wallet,
             created_at,
@@ -307,19 +319,19 @@ mod tests {
 
         // Quota: limit 2, third insert is refused; other users are unaffected.
         for (i, ok) in [true, true, false].into_iter().enumerate() {
-            let inserted = insert_chart(&pool, &format!("id_{i}"), u1, Some(1.5), &spec("t"), Some(2))
+            let inserted = insert_chart(&pool, &format!("id_{i}"), u1, Some(1.5), Some(&[Some(1.5), None]), &spec("t"), Some(2))
                 .await
                 .expect("insert");
             assert_eq!(inserted, ok);
         }
         assert_eq!(charts_today(&pool, u1).await.expect("count"), 2);
         assert!(
-            insert_chart(&pool, "other", u2, None, &spec("u2"), Some(2))
+            insert_chart(&pool, "other", u2, Some(2.0), None, &spec("u2"), Some(2))
                 .await
                 .expect("u2")
         );
         assert!(
-            insert_chart(&pool, "unlim", u1, None, &spec("pro"), None)
+            insert_chart(&pool, "unlim", u1, None, None, &spec("pro"), None)
                 .await
                 .expect("none")
         );
@@ -327,8 +339,12 @@ mod tests {
         let row = get_chart(&pool, "id_0").await.expect("get").expect("row");
         assert_eq!(row.spec, spec("t"));
         assert_eq!(row.anchor_price, Some(1.5));
+        assert_eq!(row.anchor_prices, [Some(1.5), None]);
         assert_eq!(row.owner_plan, Plan::Free);
         assert_eq!(row.owner_wallet, None);
+        // A chart stored without `anchor_prices` falls back to its one frozen price.
+        let old = get_chart(&pool, "other").await.expect("get").expect("row");
+        assert_eq!(old.anchor_prices, [Some(2.0)]);
         sqlx::query(
             "insert into auth.identities (user_id, provider, identity_data) values \
              ($1::uuid, 'web3', '{\"custom_claims\":{\"address\":\"WaLLet111\"}}'), \

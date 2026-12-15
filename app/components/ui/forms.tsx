@@ -72,23 +72,34 @@ export function Toggle({ checked, onChange, label, disabled }: { checked: boolea
     return <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} className="ui-toggle" onClick={() => onChange(!checked)}><span /></button>;
 }
 
-const SWATCHES = ['#758BFD', '#AEB8FE', '#FF8600', '#4CE0B3', '#FF6B8E', '#27187E'];
-/** Swatches + hex field; only a valid #RRGGBB is committed. */
+// 12 hues at three depths, then the brand colours and a few greys that read on light and dark.
+const SWATCHES = [
+    '#EF4444', '#F97316', '#F59E0B', '#EAB308', '#84CC16', '#22C55E', '#14B8A6', '#06B6D4', '#3B82F6', '#6366F1', '#8B5CF6', '#EC4899',
+    '#FCA5A5', '#FDBA74', '#FCD34D', '#FDE047', '#BEF264', '#86EFAC', '#5EEAD4', '#67E8F9', '#93C5FD', '#A5B4FC', '#C4B5FD', '#F9A8D4',
+    '#B91C1C', '#C2410C', '#B45309', '#A16207', '#4D7C0F', '#15803D', '#0F766E', '#0E7490', '#1D4ED8', '#4338CA', '#6D28D9', '#BE185D',
+    '#758BFD', '#AEB8FE', '#FF8600', '#4CE0B3', '#FF6B8E', '#27187E', '#D4D4D8', '#A1A1AA', '#71717A', '#52525B',
+];
+const HEX = /^#[0-9a-f]{6}$/i;
+/** Swatch grid + native colour input + hex field; only a valid #RRGGBB is committed. */
 export function AccentPicker({ value, onChange, compact }: { value: string; onChange: (hex: string) => void; compact?: boolean }) {
     const [hex, setHex] = useState(value);
     useEffect(() => setHex(value), [value]);
-    const sz = compact ? 28 : 32;
+    const commit = (v: string) => { setHex(v); if (HEX.test(v)) onChange(v.toUpperCase()); };
+    const dot = compact ? 18 : 22;
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? 8 : 12 }}>
-            <div style={{ display: 'flex', gap: compact ? 8 : 10, justifyContent: compact ? 'space-between' : undefined }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gap: compact ? 4 : 6 }}>
                 {SWATCHES.map(c => (
                     <button key={c} type="button" aria-label={c} onClick={() => onChange(c)}
-                        style={{ width: sz, height: sz, borderRadius: 999, background: c, cursor: 'pointer', border: '1px solid var(--border-hairline)', boxShadow: c.toUpperCase() === value.toUpperCase() ? '0 0 0 2px var(--surface-3), 0 0 0 4px var(--text-primary)' : 'none' }} />
+                        style={{ width: '100%', aspectRatio: '1', padding: 0, borderRadius: 999, background: c, cursor: 'pointer', border: '1px solid var(--border-hairline)', boxShadow: c.toUpperCase() === value.toUpperCase() ? '0 0 0 2px var(--surface-3), 0 0 0 4px var(--text-primary)' : 'none' }} />
                 ))}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: compact ? 34 : 40, padding: '0 14px', borderRadius: 'var(--radius-pill)', border: '1px solid var(--border-hairline)', background: 'var(--surface-1)' }}>
-                <span style={{ width: compact ? 14 : 16, height: compact ? 14 : 16, borderRadius: 99, background: value }} />
-                <input aria-label="Hex colour" value={hex} onChange={e => { setHex(e.target.value); if (/^#[0-9a-f]{6}$/i.test(e.target.value)) onChange(e.target.value.toUpperCase()); }}
+                <label style={{ position: 'relative', flex: 'none', width: dot, height: dot, borderRadius: 99, border: '2px solid transparent', cursor: 'pointer', background: `linear-gradient(${value}, ${value}) padding-box, conic-gradient(red, yellow, lime, aqua, blue, magenta, red) border-box` }}>
+                    <input type="color" aria-label="Pick any colour" value={value.toLowerCase()} onChange={e => commit(e.target.value)}
+                        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer' }} />
+                </label>
+                <input aria-label="Hex colour" value={hex} onChange={e => commit(e.target.value)}
                     style={{ flex: 1, minWidth: 0, border: 0, outline: 0, background: 'transparent', color: 'var(--text-primary)', font: `400 ${compact ? 13 : 14}px/20px var(--font-mono)`, textTransform: 'uppercase' }} />
             </div>
         </div>

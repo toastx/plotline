@@ -307,7 +307,7 @@ const T0 = Date.UTC(2026, 8, 1) / 1000, DAY = 86400;
 /** A tile's chart: the real SVG renderer on a spec and data made from the seeded walks (no API call; `id` keeps each tile's gradients and patterns its own). */
 function lookChart(l: (typeof LOOKS)[number], i: number) {
     const series = l.series.map(w => ({ label: w.label, candles: walk(w.seed, 90, w.end, w.vol).map((v, j): Candle => [T0 + j * DAY, v, v, v, v, 1]) }));
-    const data: ChartData = { resolution: 'day', series, events: [], stats: { last: 0, change_pct: 0, since_anchor_pct: null, volume_24h: 0 }, generated_at: T0 + 90 * DAY };
+    const data: ChartData = { resolution: 'day', series, events: [], stats: { last: 0, change_pct: 0, since_anchor_pct: null, since_anchor_pcts: series.map(() => null), volume_24h: 0 }, generated_at: T0 + 90 * DAY };
     const spec: ChartSpec = {
         v: 1, variant: l.variant, title: l.title, aspect: '4:3', annotations: [], theme: { mode: l.mode, accent: '#758BFD' },
         series: l.series.map(w => ({ kind: 'coin', id: w.label.toLowerCase(), label: w.label })), range: { from: new Date(T0 * 1000).toISOString(), to: null },

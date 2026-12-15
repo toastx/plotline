@@ -11,6 +11,7 @@ import { fmtDay } from '@/lib/charts/model';
 import { resolveSeriesStyles } from '@/lib/charts/plotline';
 import { renderPlotlineSvg, themeColors } from '@/lib/charts/plotline-svg';
 import { useConnectWallet } from '@/lib/auth';
+import { THESIS_ID } from './ThesisPanel';
 import { ApiFailure, isAbort, searchTokens } from '@/lib/client-api';
 import {
     BASE58, MAX_SERIES, PRESET_DAYS, THEME_NAMES, VARIANT_NAMES, daysAgo, fitRange, midpoint, presetOf, rangeLabel, sameSeries, describeToken, seriesFrom, seriesKey, setCandles, without,
@@ -31,10 +32,7 @@ const GLYPH: Record<Aspect, [number, number]> = { '16:9': [16, 9], '4:3': [16, 1
 const ASPECT_OPTIONS = ASPECTS.map(value => ({ value, label: <span className="bld-aspect"><i style={{ width: GLYPH[value][0], height: GLYPH[value][1] }} />{value}</span> }));
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
-/** The id of the note input the chart draws under its title. */
-const NOTE_INPUT = 'pl-note-input';
-
-/** Whether the element with this id has focus (the canvas owns the input, so the chip row listens at the document). */
+/** Whether the element with this id has focus (the thesis panel owns the editor, so the chip row listens at the document). */
 function useFocusWithin(id: string) {
     const [on, setOn] = useState(false);
     useEffect(() => {
@@ -150,7 +148,7 @@ export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, on
     stats?: { on: boolean; onToggle: () => void };
 }) {
     const ref = useDismiss<HTMLDivElement>(open !== null && open !== 'notes', () => setOpen(null)); // the drawer lives outside the chips and closes itself
-    const noteFocused = useFocusWithin(NOTE_INPUT);
+    const noteFocused = useFocusWithin(THESIS_ID);
     const toggle = (k: Exclude<OpenKey, null>) => setOpen(open === k ? null : k);
     const pop = (k: OpenKey, node: ReactNode, align: 'left' | 'right' = 'left') => open === k && (
         <div className="bld-pop" data-align={align}>{node}</div>
@@ -213,7 +211,7 @@ export default function SpecChips({ spec, data, edit, open, setOpen, maxNote, on
 
             <Chip icon={MessageSquare} label={spec.annotations.length ? String(spec.annotations.length) : '+'} active={open === 'notes'} onClick={() => toggle('notes')} title="Annotations" />
 
-            <Chip icon={AlignLeft} label="Note" active={noteFocused || !!spec.aside} onClick={() => document.getElementById(NOTE_INPUT)?.focus()} title="Edit the note under the title" />
+            <Chip icon={AlignLeft} label="Note" active={noteFocused || !!spec.aside} onClick={() => document.getElementById(THESIS_ID)?.focus()} title="Edit the thesis beside the chart" />
             {stats && <Chip icon={ChartColumn} label="Stats" active={stats.on} onClick={stats.onToggle} title="Show stats under the chart" />}
 
             {wrap(<Chip icon={MapPin} label={anchor ? `${anchorWord(anchor.kind)} · ${fmtDay(Date.parse(anchor.at) / 1000)}` : '+'} caret={!!anchor} active={open === 'anchor'} onClick={() => toggle('anchor')} />, 'anchor', (

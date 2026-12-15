@@ -15,13 +15,13 @@ use crate::{
 };
 
 /// Validates `spec`, fetches every series (and the wallet overlay) concurrently and assembles
-/// the chart data. Logos come from `db` first (see [`logos`]). `frozen_anchor` replaces the anchor price read from the candles.
+/// the chart data. Logos come from `db` first (see [`logos`]). `frozen_anchors` (one per series, empty = none) replace the anchor prices read from the candles.
 pub async fn build(
     cg: &CoinGecko,
     db: Option<&PgPool>,
     spec: &ChartSpec,
     now: DateTime<Utc>,
-    frozen_anchor: Option<f64>,
+    frozen_anchors: &[Option<f64>],
 ) -> Result<ChartData, AppError> {
     validate(spec, now)?;
     let (from, to, now_ts) = (
@@ -66,7 +66,7 @@ pub async fn build(
         first.volume_24h = volumes.get(id).copied().unwrap_or_default();
     }
 
-    assemble(spec, fetched, wallet, images, res, now, frozen_anchor)
+    assemble(spec, fetched, wallet, images, res, now, frozen_anchors)
 }
 
 /// Pure part of [`build`]: anchor, events and stats from already-fetched series.
@@ -77,23 +77,18 @@ fn assemble(
     images: Vec<Option<String>>,
     res: Resolution,
     now: DateTime<Utc>,
-    frozen_anchor: Option<f64>,
+    frozen_anchors: &[Option<f64>],
 ) -> Result<ChartData, AppError> {
     let empty = |s: &SeriesSpec| AppError::token_not_found(format!("no price data for {}", s.label()));
     if let Some((s, _)) = spec.series.iter().zip(&fetched).find(|(_, f)| f.candles.is_empty()) {
         return Err(empty(s));
     }
 
-    let primary = &fetched[0];
     let anchor = spec
         .anchor
         .as_ref()
-        .and_then(|a| anchor_data(a, &primary.candles))
-        .map(|a| AnchorData {
-            price: frozen_anchor.unwrap_or(a.price),
-            ..a
-        });
-    let stats = stats(&primary.candles, primary.volume_24h, anchor.as_ref().map(|a| a.price));
+        .and_then(|a| anchor_data(a, &fetched, frozen_anchors));
+    let stats = stats(&fetched, anchor.as_ref().map_or(&[], |a| &a.prices));
 
     let series = spec
         .series
@@ -127,10 +122,24 @@ pub fn nearest_candle(candles: &[Candle], at: i64) -> Option<&Candle> {
     candles.iter().min_by_key(|c| ((c.0 - at).abs(), c.0))
 }
 
-fn anchor_data(a: &AnchorSpec, candles: &[Candle]) -> Option<AnchorData> {
-    nearest_candle(candles, a.at.timestamp()).map(|c| AnchorData {
-        t: c.0,
-        price: c.4,
+/// `t` is the primary series' anchor candle; each series' price is its frozen one, else its candle close.
+fn anchor_data(a: &AnchorSpec, fetched: &[Fetched], frozen: &[Option<f64>]) -> Option<AnchorData> {
+    let at = a.at.timestamp();
+    let prices: Vec<_> = fetched
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            frozen
+                .get(i)
+                .copied()
+                .flatten()
+                .or_else(|| nearest_candle(&f.candles, at).map(|c| c.4))
+        })
+        .collect();
+    Some(AnchorData {
+        t: nearest_candle(&fetched[0].candles, at)?.0,
+        price: prices[0]?,
+        prices,
         kind: a.kind,
     })
 }
@@ -148,15 +157,21 @@ fn events(annotations: &[Annotation], from: DateTime<Utc>, to: DateTime<Utc>) ->
         .collect()
 }
 
-/// Stats over ascending, non-empty `candles`. `change_pct` runs first open → last close.
-fn stats(candles: &[Candle], volume_24h: f64, anchor_price: Option<f64>) -> Stats {
-    let (first, last) = (candles[0], candles[candles.len() - 1]);
-    let pct = |base: f64| (last.4 / base - 1.0) * 100.0;
+/// Stats of the first of the non-empty `fetched` series, whose candles ascend. `change_pct` runs
+/// first open → last close; `anchor_prices` (empty without an anchor) give each series' since-anchor %.
+fn stats(fetched: &[Fetched], anchor_prices: &[Option<f64>]) -> Stats {
+    let last_of = |f: &Fetched| f.candles[f.candles.len() - 1].4;
+    let since_anchor_pcts: Vec<_> = fetched
+        .iter()
+        .enumerate()
+        .map(|(i, f)| anchor_prices.get(i).copied().flatten().map(|p| (last_of(f) / p - 1.0) * 100.0))
+        .collect();
     Stats {
-        last: last.4,
-        change_pct: pct(first.1),
-        since_anchor_pct: anchor_price.map(pct),
-        volume_24h,
+        last: last_of(&fetched[0]),
+        change_pct: (last_of(&fetched[0]) / fetched[0].candles[0].1 - 1.0) * 100.0,
+        since_anchor_pct: since_anchor_pcts[0],
+        since_anchor_pcts,
+        volume_24h: fetched[0].volume_24h,
     }
 }
 
@@ -184,12 +199,17 @@ mod tests {
 
     #[test]
     fn stats_with_anchor() {
-        let s = stats(&candles(), 18.0, Some(10.0));
+        let f = [Fetched {
+            candles: candles(),
+            volume_24h: 18.0,
+        }];
+        let s = stats(&f, &[Some(10.0)]);
         assert_eq!(s.last, 15.0);
         assert!((s.change_pct - 50.0).abs() < 1e-9);
         assert!((s.since_anchor_pct.unwrap() - 50.0).abs() < 1e-9);
         assert_eq!(s.volume_24h, 18.0);
-        assert!(stats(&candles(), 0.0, None).since_anchor_pct.is_none());
+        let none = stats(&f, &[]);
+        assert!(none.since_anchor_pct.is_none() && none.since_anchor_pcts == [None]);
     }
 
     #[test]
@@ -241,7 +261,7 @@ mod tests {
             vec![None],
             Resolution::Hour,
             t("1970-01-01T04:00:00Z"),
-            None,
+            &[],
         )
         .unwrap();
         assert_eq!(
@@ -249,6 +269,7 @@ mod tests {
             Some(AnchorData {
                 t: 3_600,
                 price: 14.0,
+                prices: vec![Some(14.0)],
                 kind: AnchorKind::Called
             })
         );
@@ -274,7 +295,7 @@ mod tests {
                 vec![None],
                 Resolution::Hour,
                 t("1970-01-01T04:00:00Z"),
-                None
+                &[]
             )
             .is_err()
         );
@@ -290,11 +311,81 @@ mod tests {
             vec![None],
             Resolution::Hour,
             t("1970-01-01T04:00:00Z"),
-            Some(10.0),
+            &[Some(10.0)],
         )
         .unwrap();
         assert_eq!(frozen.anchor.map(|a| a.price), Some(10.0));
         assert!((frozen.stats.since_anchor_pct.unwrap() - 50.0).abs() < 1e-9);
+    }
+
+    /// Two series: SOL (candles above) and ETH (a second set), anchored at t=3600.
+    #[test]
+    fn multi_series_anchor_prices_frozen_and_fallback() {
+        let t = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
+        let coin = |id: &str| SeriesSpec::Coin {
+            id: id.into(),
+            label: id.into(),
+        };
+        let spec = ChartSpec {
+            v: 1,
+            variant: Variant::Report,
+            title: "t".into(),
+            series: vec![coin("solana"), coin("ethereum")],
+            range: Range {
+                from: t("1970-01-01T00:00:00Z"),
+                to: Some(t("1970-01-01T03:00:00Z")),
+            },
+            anchor: Some(AnchorSpec {
+                at: t("1970-01-01T01:00:00Z"),
+                kind: AnchorKind::Called,
+            }),
+            annotations: vec![],
+            wallet: None,
+            theme: Theme::default(),
+            prompt: None,
+            aside: None,
+            aspect: Default::default(),
+            view: None,
+        };
+        let eth = vec![
+            Candle(0, 1.0, 1.0, 1.0, 100.0, 0.0),
+            Candle(3_600, 1.0, 1.0, 1.0, 200.0, 0.0),
+            Candle(7_200, 1.0, 1.0, 1.0, 300.0, 0.0),
+        ];
+        let assemble_with = |frozen: &[Option<f64>]| {
+            let f = vec![
+                Fetched {
+                    candles: candles(),
+                    volume_24h: 7.0,
+                },
+                Fetched {
+                    candles: eth.clone(),
+                    volume_24h: 0.0,
+                },
+            ];
+            assemble(
+                &spec,
+                f,
+                None,
+                vec![None, None],
+                Resolution::Hour,
+                t("1970-01-01T04:00:00Z"),
+                frozen,
+            )
+            .unwrap()
+        };
+
+        // Frozen at publish: both prices come from the stored values, not the candles.
+        let d = assemble_with(&[Some(10.0), Some(150.0)]);
+        let a = d.anchor.unwrap();
+        assert_eq!((a.price, a.prices), (10.0, vec![Some(10.0), Some(150.0)]));
+        assert_eq!(d.stats.since_anchor_pcts, [Some(50.0), Some(100.0)]);
+        assert_eq!(d.stats.since_anchor_pct, Some(50.0));
+
+        // Old chart: only index 0 is frozen, the rest is read from the candles.
+        let d = assemble_with(&[Some(10.0)]);
+        assert_eq!(d.anchor.unwrap().prices, [Some(10.0), Some(200.0)]);
+        assert_eq!(d.stats.since_anchor_pcts, [Some(50.0), Some(50.0)]);
     }
 
     #[tokio::test]
@@ -330,7 +421,7 @@ mod tests {
         };
         let cg = crate::testutil::mock_coingecko().await;
 
-        let data = build(&cg, None, &spec, now, None).await.unwrap();
+        let data = build(&cg, None, &spec, now, &[]).await.unwrap();
 
         let images: Vec<_> = data.series.iter().map(|s| s.image.as_deref()).collect();
         assert_eq!(

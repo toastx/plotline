@@ -55,12 +55,6 @@
 .pl-edit { flex: none; align-self: center; width: 24px; height: 24px; border-radius: 9999px; border: 0; background: transparent; color: var(--text-tertiary); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background var(--dur-state), color var(--dur-state); }
 .pl-edit:hover { background: var(--surface-2); color: var(--text-primary); }
 .pl-title-input { min-width: 0; max-width: 100%; box-sizing: content-box; border: 0; outline: 0; border-radius: 8px; padding: 0 8px; margin: 0 -8px; background: var(--surface-2); color: inherit; font: 500 16px/24px var(--font-sans); letter-spacing: -0.2px; }
-.pl-note { display: flex; align-items: center; gap: 10px; color: var(--text-secondary); }
-.pl-note input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: transparent; color: inherit; font: 400 14px/20px var(--font-sans); }
-.pl-note input:focus-visible, .pl-title-input:focus-visible { box-shadow: none; }
-.pl-note input::placeholder { color: var(--text-tertiary); }
-.pl-note p { margin: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 14px/20px var(--font-sans); }
-.pl-aside { flex: none; margin: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 13px/20px var(--font-sans); color: var(--text-secondary); }
 .pl-footer { display: flex; align-items: center; justify-content: space-between; }
 .pl-mark { display: flex; align-items: center; gap: 6px; font: 500 13px/16px var(--font-sans); letter-spacing: -0.4px; color: inherit; text-decoration: none; }
 .pl-wallet {

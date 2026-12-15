@@ -88,7 +88,15 @@ export type Candle = [number, number, number, number, number, number];
 
 export type SeriesData = { label: string, address?: string, image?: string, candles: Array<Candle>, };
 
-export type AnchorData = { t: number, price: number, kind: AnchorKind, };
+export type AnchorData = { t: number, 
+/**
+ * The first series' price; `prices[0]`.
+ */
+price: number, 
+/**
+ * Each series' price at the anchor, in `spec.series` order; null without a candle there.
+ */
+prices: Array<number | null>, kind: AnchorKind, };
 
 export type EventData = { t: number, label: string, short: string, };
 
@@ -113,7 +121,11 @@ export type WalletData = { trades: Array<Trade>, avg_buy_usd: number, realized_p
  * Coins: CoinGecko's current `/coins/markets` `total_volume` (all markets combined), whatever
  * `range.to` is; 0 if that lookup fails. Candle `v` stays 0.
  */
-export type Stats = { last: number, change_pct: number, since_anchor_pct: number | null, volume_24h: number, };
+export type Stats = { last: number, change_pct: number, since_anchor_pct: number | null, 
+/**
+ * Per series in `spec.series` order: last vs that series' anchor price; all null without an anchor.
+ */
+since_anchor_pcts: Array<number | null>, volume_24h: number, };
 
 /**
  * Computed, cached, never stored.

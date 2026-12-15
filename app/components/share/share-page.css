@@ -7,10 +7,16 @@
 .share-at svg { color: var(--text-tertiary); }
 .share-at strong { font-weight: 500; color: var(--text-primary); }
 .share-live { color: var(--text-tertiary); }
-.share-stage { position: relative; flex: 1 1 0; min-height: 360px; }
+.share-body { flex: 1 1 0; min-height: 360px; display: flex; gap: clamp(10px, 1.6vh, 16px); }
+.share-stage { position: relative; flex: 1 1 0; min-width: 0; min-height: 360px; }
+.share-thesis { flex: none; align-self: flex-start; box-sizing: border-box; width: clamp(240px, 26vw, 340px); padding: 16px; border-radius: var(--radius-lg); background: var(--surface-1); border: 1px solid var(--border-hairline); }
+.share-thesis h2 { margin: 0 0 10px; font: 500 13px/20px var(--font-sans); color: var(--text-tertiary); }
+@media (max-width: 760px) { .share-body { flex: none; flex-direction: column; } .share-thesis { width: auto; align-self: stretch; } }
 .share-stage > .bld-fit { position: absolute; inset: 0; width: auto; aspect-ratio: auto; }
 .share-prompt { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 20px; border-radius: var(--radius-full); background: var(--surface-2); }
 .share-prompt > svg { flex: none; color: var(--text-tertiary); }
 .share-prompt > span { flex: 1; min-width: 0; font: 400 16px/24px var(--font-sans); overflow-wrap: anywhere; }
 .share-prompt > .ui-btn { flex: none; }
 @media (max-width: 560px) { .share-prompt { flex-wrap: wrap; border-radius: var(--radius-lg); padding: 14px; } .share-prompt > .ui-btn { width: 100%; justify-content: center; } }
+.share-since { display: inline-flex; flex-wrap: wrap; gap: 0 6px; font-weight: 500; }
+.share-since > span + span::before { content: "· "; color: var(--text-tertiary); }

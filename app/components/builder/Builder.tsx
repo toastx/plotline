@@ -16,6 +16,7 @@ import { ChartSkeleton, StageError, StageNote, UnavailableNotice } from './Chart
 import ShareSheet, { type Shared } from './ShareSheet';
 import { RATIO } from '@/lib/charts/layout';
 import AnnotationsDrawer, { type NoteView } from './AnnotationsDrawer';
+import ThesisPanel from './ThesisPanel';
 import SpecChips, { type Edit, type OpenKey } from './SpecChips';
 import StatPanes from './StatPanes';
 import StatsStrip, { MAX_PANES, type HoverMode } from './StatsStrip';
@@ -354,6 +355,7 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
     const marks = useMemo(() => fixes.map(f => ({ from: f.from, to: f.options[f.chosen].label })), [fixes]);
     const guess = useMemo(() => tokensIn(typed).slice(0, MAX_SERIES).map(t => t.text.replace(/^\$/, '').toUpperCase()), [typed]);
     const notesOpen = open === 'notes' && !locked && !thinking && !!chartSpec && !!shown;   // the drawer is beside the card: the stage makes room
+    const thesisOn = !!chartSpec && !!shown && !thinking && (!locked || !!spec?.aside);   // also beside the card, in the drawer's column
     const hasNotes = (fixes.length > 0 || suggested || overflow.length > 0) && !thinking;
     const slotOpen = hasNotes;
     const walletEmpty = !!(spec?.wallet && shown && (shown.data.wallet?.trades.length ?? 0) === 0 && !loading && !thinking);
@@ -386,7 +388,6 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
     const editable = locked ? {} : {
         hoverHint: 'Click to add an annotation', onPlotClick, onNoteClick,
         onTitleChange: (title: string) => edit(s => ({ ...s, title })),
-        onAsideChange: (v: string) => edit(s => setAside(s, v)),
     };
 
     return (
@@ -443,7 +444,7 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
 
                 <div ref={belowRef} className="bld-below" data-in={entered || undefined}>
                 {/* The stage takes the height the rest leaves; the fit box is the card, as large as fits both ways at the chart's aspect */}
-                <div className="bld-stage" data-notes={notesOpen || undefined} style={{ '--ratio': RATIO[spec?.aspect ?? '16:9'] } as CSSProperties}>
+                <div className="bld-stage" data-notes={notesOpen || undefined} data-thesis={thesisOn || undefined} style={{ '--ratio': RATIO[spec?.aspect ?? '16:9'] } as CSSProperties}>
                 <div ref={fitRef} className="bld-fit">
                 {thinking || (!chartSpec && !error) ? (
                     <ChartSkeleton loading={thinking || loading} done={arrived} tokens={guess} found={arrived && shown ? shown.spec.series.map(x => x.label) : []} />
@@ -455,6 +456,7 @@ export default function Builder({ initialPrompt = '', onHome, flipFrom }: { init
                                     animateIn={skelOut} maxWidth="none" viewRef={viewRef} {...editable}
                                     belowPlot={spec ? <StatPanes panes={panes} stats={stats} spec={spec} data={shown.data} onRemove={togglePane} /> : undefined} />
                             </div>
+                            {spec && thesisOn && <ThesisPanel value={spec.aside ?? ''} onChange={v => edit(s => setAside(s, v))} locked={locked} />}
                             {spec && <AnnotationsDrawer open={notesOpen} spec={spec} data={shown.data} edit={edit} onClose={() => setOpen(null)} view={noteView} onView={setNoteView} />}
                         </div>
                         {skelOut && <div className="bld-skel-out" data-out={skelFade || undefined}><ChartSkeleton complete loading={false} found={shown.spec.series.map(x => x.label)} /></div>}
